@@ -5,6 +5,9 @@ import {
   generateSinglesSchedule,
   generateDoublesSchedule,
   computeStandings,
+  generateKnockoutBracket,
+  advanceKnockoutBracket,
+  getKnockoutChampion,
 } from '../js/tournament.js';
 
 function makeNames(n) {
@@ -129,4 +132,64 @@ test('standings: doubles skips head-to-head and ranks individuals by wins, gameD
   assert.equal(ranked[1].name, 'C'); // 1 win, +7
   assert.equal(ranked[2].name, 'A'); // 1 win, -7
   assert.equal(ranked[3].name, 'D'); // 0 wins
+});
+
+test('knockout bracket: singles SF -> Final/3rd place, resets stale final on SF flip', () => {
+  const standings = [
+    { name: 'A' },
+    { name: 'B' },
+    { name: 'C' },
+    { name: 'D' },
+    { name: 'E' },
+  ];
+  assert.equal(generateKnockoutBracket([{ name: 'A' }, { name: 'B' }, { name: 'C' }], 'singles'), null);
+
+  const ko = generateKnockoutBracket(standings, 'singles');
+  assert.equal(ko.matches.length, 4);
+  const sf1 = ko.matches.find((m) => m.id === 'ko-sf1');
+  const sf2 = ko.matches.find((m) => m.id === 'ko-sf2');
+  const final = ko.matches.find((m) => m.id === 'ko-final');
+  const third = ko.matches.find((m) => m.id === 'ko-3rd');
+
+  assert.deepEqual(sf1.teamA, ['A']);
+  assert.deepEqual(sf1.teamB, ['D']);
+  assert.deepEqual(sf2.teamA, ['B']);
+  assert.deepEqual(sf2.teamB, ['C']);
+  assert.equal(final.status, 'locked');
+
+  // Complete both semifinals: A beats D, C beats B
+  sf1.status = 'completed';
+  sf1.result = { winner: 'A', games: [{ A: 15, B: 10, winner: 'A' }] };
+  sf2.status = 'completed';
+  sf2.result = { winner: 'B', games: [{ A: 12, B: 15, winner: 'B' }] };
+  advanceKnockoutBracket(ko);
+
+  assert.equal(final.status, 'pending');
+  assert.deepEqual(final.teamA, ['A']);
+  assert.deepEqual(final.teamB, ['C']);
+  assert.deepEqual(third.teamA, ['D']);
+  assert.deepEqual(third.teamB, ['B']);
+
+  // Complete Grand Final: C wins
+  final.status = 'completed';
+  final.result = { winner: 'B', games: [{ A: 13, B: 15, winner: 'B' }] };
+  assert.equal(getKnockoutChampion(ko), 'C');
+
+  // Flip SF1 winner to D -> final resets to pending with D vs C
+  sf1.result = { winner: 'B', games: [{ A: 10, B: 15, winner: 'B' }] };
+  advanceKnockoutBracket(ko);
+  assert.equal(final.status, 'pending');
+  assert.equal(final.result, null);
+  assert.deepEqual(final.teamA, ['D']);
+  assert.deepEqual(getKnockoutChampion(ko), null);
+});
+
+test('knockout bracket: doubles pairs #1+#4 vs #2+#3 for balanced Grand Final', () => {
+  const ko = generateKnockoutBracket([{ name: 'A' }, { name: 'B' }, { name: 'C' }, { name: 'D' }], 'doubles');
+  assert.equal(ko.matches.length, 1);
+  assert.deepEqual(ko.matches[0].teamA, ['A', 'D']);
+  assert.deepEqual(ko.matches[0].teamB, ['B', 'C']);
+  ko.matches[0].status = 'completed';
+  ko.matches[0].result = { winner: 'A', games: [{ A: 15, B: 11, winner: 'A' }] };
+  assert.equal(getKnockoutChampion(ko), 'A + D');
 });

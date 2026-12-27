@@ -355,3 +355,132 @@ export function computeStandings(players, mode, matches) {
 
   return ranked.map((r, i) => ({ ...r, rank: i + 1 }));
 }
+
+/**
+ * Generate a Knockout Finals bracket from completed round-robin standings.
+ * - Singles (4+ players): SF1 (#1 vs #4), SF2 (#2 vs #3), 3rd-place playoff, Grand Final.
+ * - Doubles (4+ players): Balanced Grand Final (#1 + #4 vs #2 + #3).
+ */
+export function generateKnockoutBracket(standings, mode = 'singles') {
+  if (!Array.isArray(standings) || standings.length < 4) return null;
+  const top4 = standings.slice(0, 4).map((r) => r.name);
+
+  if (mode === 'doubles') {
+    return {
+      mode: 'doubles',
+      seeds: top4,
+      matches: [
+        {
+          id: 'ko-final',
+          stage: 'Grand Final',
+          teamA: [top4[0], top4[3]],
+          teamB: [top4[1], top4[2]],
+          status: 'pending',
+          result: null,
+        },
+      ],
+    };
+  }
+
+  return {
+    mode: 'singles',
+    seeds: top4,
+    matches: [
+      {
+        id: 'ko-sf1',
+        stage: 'Semifinal 1',
+        teamA: [top4[0]],
+        teamB: [top4[3]],
+        status: 'pending',
+        result: null,
+      },
+      {
+        id: 'ko-sf2',
+        stage: 'Semifinal 2',
+        teamA: [top4[1]],
+        teamB: [top4[2]],
+        status: 'pending',
+        result: null,
+      },
+      {
+        id: 'ko-3rd',
+        stage: '3rd Place',
+        teamA: ['TBD (SF1 Loser)'],
+        teamB: ['TBD (SF2 Loser)'],
+        status: 'locked',
+        result: null,
+      },
+      {
+        id: 'ko-final',
+        stage: 'Grand Final',
+        teamA: ['TBD (SF1 Winner)'],
+        teamB: ['TBD (SF2 Winner)'],
+        status: 'locked',
+        result: null,
+      },
+    ],
+  };
+}
+
+function getMatchWinnerAndLoser(match) {
+  if (!match || match.status !== 'completed' || !match.result) return { winner: null, loser: null };
+  if (match.result.winner === 'A') return { winner: match.teamA.slice(), loser: match.teamB.slice() };
+  if (match.result.winner === 'B') return { winner: match.teamB.slice(), loser: match.teamA.slice() };
+  return { winner: null, loser: null };
+}
+
+function teamsEqual(t1, t2) {
+  return Array.isArray(t1) && Array.isArray(t2) && t1.length === t2.length && t1.every((v, i) => v === t2[i]);
+}
+
+/**
+ * Recompute Grand Final and 3rd-Place slots from Semifinal results.
+ * Clears stale downstream results whenever a semifinal team changes or is cleared.
+ */
+export function advanceKnockoutBracket(knockout) {
+  if (!knockout || !Array.isArray(knockout.matches) || knockout.mode !== 'singles') return knockout;
+  const sf1 = knockout.matches.find((m) => m.id === 'ko-sf1');
+  const sf2 = knockout.matches.find((m) => m.id === 'ko-sf2');
+  const third = knockout.matches.find((m) => m.id === 'ko-3rd');
+  const final = knockout.matches.find((m) => m.id === 'ko-final');
+  if (!sf1 || !sf2 || !third || !final) return knockout;
+
+  const r1 = getMatchWinnerAndLoser(sf1);
+  const r2 = getMatchWinnerAndLoser(sf2);
+  const ready = Boolean(r1.winner && r2.winner);
+
+  const nextFinalA = ready ? r1.winner : ['TBD (SF1 Winner)'];
+  const nextFinalB = ready ? r2.winner : ['TBD (SF2 Winner)'];
+  if (!teamsEqual(final.teamA, nextFinalA) || !teamsEqual(final.teamB, nextFinalB)) {
+    final.teamA = nextFinalA;
+    final.teamB = nextFinalB;
+    final.result = null;
+    final.status = ready ? 'pending' : 'locked';
+  } else if (ready && final.status === 'locked') {
+    final.status = 'pending';
+  } else if (!ready) {
+    final.status = 'locked';
+  }
+
+  const nextThirdA = ready ? r1.loser : ['TBD (SF1 Loser)'];
+  const nextThirdB = ready ? r2.loser : ['TBD (SF2 Loser)'];
+  if (!teamsEqual(third.teamA, nextThirdA) || !teamsEqual(third.teamB, nextThirdB)) {
+    third.teamA = nextThirdA;
+    third.teamB = nextThirdB;
+    third.result = null;
+    third.status = ready ? 'pending' : 'locked';
+  } else if (ready && third.status === 'locked') {
+    third.status = 'pending';
+  } else if (!ready) {
+    third.status = 'locked';
+  }
+
+  return knockout;
+}
+
+export function getKnockoutChampion(knockout) {
+  if (!knockout || !Array.isArray(knockout.matches)) return null;
+  const final = knockout.matches.find((m) => m.id === 'ko-final');
+  const { winner } = getMatchWinnerAndLoser(final);
+  return winner ? winner.join(' + ') : null;
+}

@@ -268,7 +268,10 @@
               <div id="quiz-box" class="quiz-box hidden">
                 <div class="section-header-inline" style="margin-bottom:0">
                   <strong>Is this play LEGAL, FAULT, or LET?</strong>
-                  <span id="quiz-score" class="muted-text">Score: 0 / 0</span>
+                  <div class="t-btn-row" style="align-items:center">
+                    <span id="quiz-score" class="muted-text">Score: 0 / 0</span>
+                    <button id="btn-reset-quiz" class="btn btn-sm btn-ghost" type="button">Reset Stats</button>
+                  </div>
                 </div>
                 <div class="quiz-buttons">
                   <button class="btn btn-sm btn-primary quiz-guess" data-guess="LEGAL" type="button">✓ Legal</button>
@@ -332,6 +335,13 @@
 
       <!-- ==================== HISTORY TAB ==================== -->
       <section id="tab-history" class="tab-panel" aria-label="Match History">
+        <div id="club-leaderboard-card" class="card hidden">
+          <div class="section-header-inline" style="margin-bottom:8px">
+            <h3>🏆 Club Leaderboard (Elo)</h3>
+            <span class="muted-text">Tap a player to see trend chart &amp; H2H</span>
+          </div>
+          <div id="club-leaderboard" class="leaderboard-pills"></div>
+        </div>
         <div class="card">
           <div class="section-header-inline">
             <h2>Match History</h2>
@@ -339,6 +349,7 @@
           </div>
           <div class="history-toolbar">
             <input id="history-search" class="search-input" type="search" placeholder="Search player or format..." aria-label="Search match history" />
+            <button id="btn-export-csv" class="btn btn-sm btn-ghost" type="button">Export CSV</button>
             <button id="btn-export-history" class="btn btn-sm btn-ghost" type="button">Export JSON</button>
             <label class="btn btn-sm btn-ghost" for="import-history-file">Import JSON</label>
             <input id="import-history-file" class="sr-only" type="file" accept=".json,application/json" />
@@ -391,6 +402,7 @@
                   <option value="">Load saved roster…</option>
                 </select>
                 <button id="btn-t-save-roster" class="btn btn-sm btn-ghost" type="button">Save Roster</button>
+                <button id="btn-t-delete-roster" class="btn btn-sm btn-danger-outline hidden" type="button" title="Delete selected roster">Delete</button>
               </div>
               <p id="t-error" class="t-error hidden" role="alert"></p>
             </div>
@@ -399,10 +411,25 @@
 
         <div id="t-winner-banner" class="status-banner win hidden" role="status" aria-live="polite"></div>
 
+        <div id="t-knockout-card" class="card hidden">
+          <div class="section-header-inline" style="margin-bottom:8px">
+            <div>
+              <h3>🏆 Knockout Finals Bracket</h3>
+              <p id="t-ko-subtitle" class="muted-text"></p>
+            </div>
+            <button id="btn-t-reset-ko" class="btn btn-sm btn-ghost" type="button">Rebuild Bracket</button>
+          </div>
+          <div id="t-ko-champion" class="status-banner win hidden" role="status" style="margin-bottom:10px"></div>
+          <div id="t-ko-bracket" class="ko-grid"></div>
+        </div>
+
         <div id="t-progress-bar-wrap" class="t-progress-wrap card hidden">
-          <div class="row-between" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div class="row-between" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
             <strong id="t-next-summary" class="muted-text"></strong>
-            <button id="btn-t-play-next" class="btn btn-sm btn-primary hidden" type="button">▶ Play Next</button>
+            <div class="t-btn-row">
+              <button id="btn-t-start-ko" class="btn btn-sm btn-primary hidden" type="button">🏆 Knockout Finals</button>
+              <button id="btn-t-play-next" class="btn btn-sm btn-primary hidden" type="button">▶ Play Next</button>
+            </div>
           </div>
           <div class="t-progress-track">
             <div id="t-progress-fill" class="t-progress-fill" style="width:0%"></div>
@@ -555,6 +582,13 @@
         <div class="stat-tile"><strong id="pm-wl">0–0</strong><span>W–L</span></div>
         <div class="stat-tile"><strong id="pm-pct">0%</strong><span>Win %</span></div>
         <div class="stat-tile"><strong id="pm-played">0</strong><span>Matches</span></div>
+      </div>
+      <div>
+        <div class="section-header-inline" style="margin-bottom:4px">
+          <strong class="muted-text">Elo Rating Trend</strong>
+          <span id="pm-elo-delta" class="muted-text"></span>
+        </div>
+        <svg id="pm-elo-svg" class="elo-chart" viewBox="0 0 360 92" role="img" aria-label="Player Elo rating trend"></svg>
       </div>
       <div>
         <strong class="muted-text">Head-to-Head Record</strong>

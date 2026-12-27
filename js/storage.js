@@ -170,6 +170,47 @@ export function exportHistoryJSON(list) {
   );
 }
 
+function escapeCsvCell(value) {
+  let s = String(value ?? '');
+  // Guard against spreadsheet formula injection
+  if (/^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
+  if (/[",\n\r]/.test(s)) {
+    return `"${s.replaceAll('"', '""')}"`;
+  }
+  return s;
+}
+
+/**
+ * Export match history as RFC-4180 CSV with formula-injection neutralization.
+ */
+export function exportHistoryCSV(list = []) {
+  const header = ['Date', 'Mode', 'Format', 'Side A', 'Side B', 'Games A', 'Games B', 'Winner', 'Game Scores', 'Duration (s)'];
+  const rows = [header.join(',')];
+  for (const m of list) {
+    if (!m || typeof m !== 'object') continue;
+    const games = Array.isArray(m.completedGames)
+      ? m.completedGames.map((g) => `${g.A}-${g.B}`).join(' | ')
+      : '';
+    const winnerName = m.winner === 'A' ? m.nameA : m.winner === 'B' ? m.nameB : '';
+    const cells = [
+      m.date || '',
+      m.mode || '',
+      m.format || '',
+      m.nameA || '',
+      m.nameB || '',
+      Number.isFinite(m.gamesWonA) ? m.gamesWonA : '',
+      Number.isFinite(m.gamesWonB) ? m.gamesWonB : '',
+      winnerName,
+      games,
+      Number.isFinite(m.durationSeconds) ? m.durationSeconds : 0,
+    ];
+    rows.push(cells.map(escapeCsvCell).join(','));
+  }
+  return rows.join('\n');
+}
+
 /**
  * Validate and parse imported JSON history text.
  * Returns { ok: true, matches } or { ok: false, error }.

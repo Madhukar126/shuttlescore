@@ -15,6 +15,7 @@ import {
   loadHistory,
   saveHistory,
   exportHistoryJSON,
+  exportHistoryCSV,
   parseImportedHistory,
   loadTournament,
   saveTournament,
@@ -28,6 +29,9 @@ import {
   parseAndValidateNames,
   generateSchedule,
   computeStandings,
+  generateKnockoutBracket,
+  advanceKnockoutBracket,
+  getKnockoutChampion,
 } from './tournament.js';
 import { playChime, speakAnnouncement, vibrate, setWakeLock } from './audio.js';
 import { RULE_CATEGORIES, RULES_DATA } from './rules.js';
@@ -38,6 +42,8 @@ import {
   computeEloRatings,
   sortPlayersByElo,
   computePlayerStats,
+  computeEloHistory,
+  getClubLeaderboard,
 } from './insights.js';
 
 (() => {
@@ -217,15 +223,18 @@ import {
     history.unshift(entry);
     saveHistory(history);
 
-    // If this match belongs to the active tournament, save its result back automatically
+    // If this match belongs to the active tournament (round-robin or knockout), save its result back
     if (activeTournamentMatchId && tournament) {
-      const m = tournament.matches.find((item) => item.id === activeTournamentMatchId);
+      const m =
+        tournament.matches.find((item) => item.id === activeTournamentMatchId) ||
+        tournament.knockout?.matches?.find((item) => item.id === activeTournamentMatchId);
       if (m) {
         m.status = 'completed';
         m.result = {
           winner: currentState.winner,
           games: currentState.completedGames.map((g) => ({ A: g.A, B: g.B, winner: g.winner })),
         };
+        if (tournament.knockout) advanceKnockoutBracket(tournament.knockout);
         saveTournament(tournament);
         renderTournament();
       }
@@ -721,7 +730,32 @@ import {
   }
 
   // ---- History ----
+  function renderClubLeaderboard() {
+    const card = $('club-leaderboard-card');
+    const el = $('club-leaderboard');
+    const board = getClubLeaderboard(history);
+    if (board.length === 0) {
+      card.classList.add('hidden');
+      return;
+    }
+    card.classList.remove('hidden');
+    el.textContent = '';
+    board.slice(0, 12).forEach((p, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'lb-pill';
+      const rank = document.createElement('span');
+      rank.className = 'lb-rank';
+      rank.textContent = `#${idx + 1}`;
+      const label = document.createTextNode(` ${p.name} · ${p.rating}`);
+      btn.append(rank, label);
+      btn.addEventListener('click', () => openPlayerModal(p.name));
+      el.appendChild(btn);
+    });
+  }
+
   function renderHistory() {
+    renderClubLeaderboard();
     $('history-count').textContent = String(history.length);
     const q = $('history-search').value.trim().toLowerCase();
     const list = $('history-list');
@@ -832,6 +866,7 @@ import {
       resetBtn.classList.add('hidden');
       winnerBanner.classList.add('hidden');
       $('t-progress-bar-wrap').classList.add('hidden');
+      $('t-knockout-card').classList.add('hidden');
       return;
     }
 
@@ -862,13 +897,18 @@ import {
       playNextBtn.classList.add('hidden');
     }
 
-    // Winner banner
+    // Winner banner & Knockout Finals CTA
+    const startKoBtn = $('btn-t-start-ko');
     if (doneCount === totalCount && totalCount > 0 && standings.length > 0) {
       winnerBanner.classList.remove('hidden');
-      winnerBanner.textContent = `🏆 Tournament Champion: ${standings[0].name} (${standings[0].won}W–${standings[0].lost}L, PD ${standings[0].pointDiff >= 0 ? '+' : ''}${standings[0].pointDiff})`;
+      winnerBanner.textContent = `🏆 Round-Robin Leader: ${standings[0].name} (${standings[0].won}W–${standings[0].lost}L, PD ${standings[0].pointDiff >= 0 ? '+' : ''}${standings[0].pointDiff})`;
+      startKoBtn.classList.toggle('hidden', standings.length < 4 || Boolean(tournament.knockout));
     } else {
       winnerBanner.classList.add('hidden');
+      startKoBtn.classList.add('hidden');
     }
+
+    renderKnockoutBracket();
 
     // Schedule list (safe textContent)
     const listEl = $('t-schedule-list');
@@ -967,6 +1007,74 @@ import {
     });
   }
 
+  function renderKnockoutBracket() {
+    const card = $('t-knockout-card');
+    const ko = tournament?.knockout;
+    if (!ko || !Array.isArray(ko.matches)) {
+      card.classList.add('hidden');
+      return;
+    }
+    advanceKnockoutBracket(ko);
+    card.classList.remove('hidden');
+    $('t-ko-subtitle').textContent =
+      ko.mode === 'doubles'
+        ? 'Balanced Final seeded from top 4 individuals (#1+#4 vs #2+#3).'
+        : 'Top 4 seeded Semifinals (#1 vs #4, #2 vs #3) → 3rd Place & Grand Final.';
+
+    const champ = getKnockoutChampion(ko);
+    const champEl = $('t-ko-champion');
+    if (champ) {
+      champEl.classList.remove('hidden');
+      champEl.textContent = `🥇 Knockout Champion: ${champ}`;
+    } else {
+      champEl.classList.add('hidden');
+    }
+
+    const grid = $('t-ko-bracket');
+    grid.textContent = '';
+    ko.matches.forEach((m) => {
+      const box = document.createElement('div');
+      box.className = `ko-card ${m.id === 'ko-final' ? 'ko-final' : ''} ${m.status === 'locked' ? 'ko-locked' : ''}`;
+
+      const stage = document.createElement('span');
+      stage.className = 'ko-stage';
+      stage.textContent = m.stage;
+
+      const teams = document.createElement('strong');
+      teams.textContent = `${formatTeam(m.teamA)} vs ${formatTeam(m.teamB)}`;
+
+      const status = document.createElement('span');
+      status.className = 'muted-text';
+      if (m.status === 'completed' && m.result) {
+        const w = m.result.winner === 'A' ? formatTeam(m.teamA) : formatTeam(m.teamB);
+        const sc = m.result.games.map((g) => `${g.A}–${g.B}`).join(', ');
+        status.textContent = `Winner: ${w} (${sc})`;
+      } else if (m.status === 'locked') {
+        status.textContent = 'Finish semifinals to unlock';
+      } else {
+        status.textContent = 'Ready to play';
+      }
+
+      box.append(stage, teams, status);
+      if (m.status === 'pending') {
+        const playBtn = document.createElement('button');
+        playBtn.type = 'button';
+        playBtn.className = 'btn btn-sm btn-primary';
+        playBtn.textContent = 'Play';
+        playBtn.addEventListener('click', () => openTournamentMatch(m));
+        box.appendChild(playBtn);
+      } else if (m.status === 'completed') {
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'btn btn-sm btn-ghost';
+        editBtn.textContent = 'Edit';
+        editBtn.addEventListener('click', () => openEditResultModal(m));
+        box.appendChild(editBtn);
+      }
+      grid.appendChild(box);
+    });
+  }
+
   function openPlayerModal(playerName) {
     const st = computePlayerStats(playerName, history);
     $('pm-title').textContent = st.name;
@@ -974,6 +1082,34 @@ import {
     $('pm-wl').textContent = `${st.wins}–${st.losses}`;
     $('pm-pct').textContent = `${st.winPct}%`;
     $('pm-played').textContent = String(st.played);
+
+    // Render Elo Trend SVG chart
+    const eloPts = computeEloHistory(playerName, history);
+    const lastDelta = eloPts[eloPts.length - 1].rating - 1200;
+    $('pm-elo-delta').textContent = `${lastDelta >= 0 ? '+' : ''}${lastDelta} vs 1200 base`;
+    const svg = $('pm-elo-svg');
+    const vals = eloPts.map((p) => p.rating);
+    const minV = Math.min(1180, ...vals) - 10;
+    const maxV = Math.max(1220, ...vals) + 10;
+    const span = Math.max(20, maxV - minV);
+    const coords = eloPts.map((p, i) => {
+      const x = eloPts.length === 1 ? 180 : 18 + (i / (eloPts.length - 1)) * 324;
+      const y = 78 - ((p.rating - minV) / span) * 64;
+      return [x, y, p.rating];
+    });
+    const baseY = (78 - ((1200 - minV) / span) * 64).toFixed(1);
+    const strokeCol = lastDelta >= 0 ? 'var(--court)' : 'var(--amber)';
+    const lineStr = coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+    const areaStr = `M ${coords[0][0].toFixed(1)},${baseY} L ${coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' L ')} L ${coords[coords.length - 1][0].toFixed(1)},${baseY} Z`;
+    const dots = coords.map(([x, y]) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="${strokeCol}"/>`).join('');
+    svg.innerHTML = `
+      <line x1="12" y1="${baseY}" x2="348" y2="${baseY}" stroke="currentColor" stroke-opacity="0.25" stroke-dasharray="4 4"/>
+      <text x="12" y="13" fill="currentColor" fill-opacity="0.55" font-size="9">${Math.round(maxV)}</text>
+      <text x="12" y="88" fill="currentColor" fill-opacity="0.55" font-size="9">${Math.round(minV)}</text>
+      <path d="${areaStr}" fill="${strokeCol}" fill-opacity="0.14"/>
+      <polyline fill="none" stroke="${strokeCol}" stroke-width="2.4" stroke-linejoin="round" points="${lineStr}"/>
+      ${dots}`;
+
     const h2hEl = $('pm-h2h');
     h2hEl.textContent = '';
     if (st.headToHead.length === 0) {
@@ -1010,6 +1146,7 @@ import {
       opt.textContent = `${name} (${savedRosters[name].length})`;
       sel.appendChild(opt);
     });
+    $('btn-t-delete-roster').classList.toggle('hidden', !sel.value);
   }
 
   function createOrShuffleTournament(shuffle, useElo = false) {
@@ -1257,6 +1394,15 @@ import {
       });
     });
     $('btn-next-quiz').addEventListener('click', startQuizRound);
+    $('btn-reset-quiz').addEventListener('click', () => {
+      if (!window.confirm('Reset Spot the Fault score and missed-rule tracking?')) return;
+      quizScore = 0;
+      quizTotal = 0;
+      quizMisses = {};
+      saveQuizMisses(quizMisses);
+      $('quiz-score').textContent = 'Score: 0 / 0';
+      $('quiz-feedback').textContent = 'Quiz stats reset.';
+    });
 
     // History
     $('history-search').addEventListener('input', renderHistory);
@@ -1266,6 +1412,15 @@ import {
       history = [];
       saveHistory(history);
       renderHistory();
+    });
+    $('btn-export-csv').addEventListener('click', () => {
+      const blob = new Blob([exportHistoryCSV(history)], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'shuttlescore-history.csv';
+      a.click();
+      URL.revokeObjectURL(url);
     });
     $('btn-export-history').addEventListener('click', () => {
       const blob = new Blob([exportHistoryJSON(history)], { type: 'application/json' });
@@ -1294,10 +1449,29 @@ import {
       e.target.value = '';
     });
 
-    // Keyboard shortcuts
+    // Keyboard shortcuts (Scoreboard + Rules 3D Theater)
     document.addEventListener('keydown', (e) => {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+      const rulesActive = $('tab-rules').classList.contains('active');
       const k = e.key.toLowerCase();
+      if (rulesActive) {
+        if (e.code === 'Space') {
+          e.preventDefault();
+          if (vidPlaying) pauseVid();
+          else startVid();
+        } else if (e.key === 'ArrowRight') {
+          pauseVid();
+          vidProgress = Math.min(1, vidProgress + 0.1);
+          updateTheaterFrame();
+        } else if (e.key === 'ArrowLeft') {
+          pauseVid();
+          vidProgress = Math.max(0, vidProgress - 0.1);
+          updateTheaterFrame();
+        } else if (k === 'c' && theaterMode === 'watch') {
+          selectClip(clipIndex, clipVariant === 'legal' ? 'fault' : 'legal', true);
+        }
+        return;
+      }
       if (k === 'a' || k === '1') scorePoint('A');
       else if (k === 'l' || k === '2') scorePoint('B');
       else if (k === 'z') undo();
@@ -1311,6 +1485,24 @@ import {
     $('btn-t-generate').addEventListener('click', () => createOrShuffleTournament(false, false));
     $('btn-t-elo').addEventListener('click', () => createOrShuffleTournament(false, true));
     $('btn-t-shuffle').addEventListener('click', () => createOrShuffleTournament(true, false));
+    $('btn-t-start-ko').addEventListener('click', () => {
+      if (!tournament) return;
+      const standings = computeStandings(tournament.players, tournament.mode, tournament.matches);
+      const ko = generateKnockoutBracket(standings, tournament.mode);
+      if (!ko) return;
+      tournament.knockout = ko;
+      saveTournament(tournament);
+      renderTournament();
+      $('t-knockout-card').scrollIntoView({ behavior: 'smooth' });
+    });
+    $('btn-t-reset-ko').addEventListener('click', () => {
+      if (!tournament) return;
+      if (!window.confirm('Rebuild the Knockout Finals bracket from current standings?')) return;
+      const standings = computeStandings(tournament.players, tournament.mode, tournament.matches);
+      tournament.knockout = generateKnockoutBracket(standings, tournament.mode);
+      saveTournament(tournament);
+      renderTournament();
+    });
 
     // Saved Club Rosters
     $('btn-t-save-roster').addEventListener('click', () => {
@@ -1327,8 +1519,18 @@ import {
       renderRosterOptions();
     });
     $('t-roster-select').addEventListener('change', (e) => {
-      const r = savedRosters[e.target.value];
+      const name = e.target.value;
+      const r = savedRosters[name];
       if (r) $('t-names-input').value = r.join('\n');
+      $('btn-t-delete-roster').classList.toggle('hidden', !name);
+    });
+    $('btn-t-delete-roster').addEventListener('click', () => {
+      const name = $('t-roster-select').value;
+      if (!name || !savedRosters[name]) return;
+      if (!window.confirm(`Delete saved roster "${name}"?`)) return;
+      delete savedRosters[name];
+      saveRosters(savedRosters);
+      renderRosterOptions();
     });
 
     // Misconduct cards
@@ -1420,7 +1622,9 @@ import {
     });
     $('btn-t-edit-save').addEventListener('click', () => {
       if (!tournament || !editingTournamentMatchId) return;
-      const m = tournament.matches.find((item) => item.id === editingTournamentMatchId);
+      const m =
+        tournament.matches.find((item) => item.id === editingTournamentMatchId) ||
+        tournament.knockout?.matches?.find((item) => item.id === editingTournamentMatchId);
       if (!m) return;
       const sA = Math.max(0, Number($('t-edit-score-a').value) || 0);
       const sB = Math.max(0, Number($('t-edit-score-b').value) || 0);
@@ -1431,6 +1635,7 @@ import {
       const winner = sA > sB ? 'A' : 'B';
       m.status = 'completed';
       m.result = { winner, games: [{ A: sA, B: sB, winner }] };
+      if (tournament.knockout) advanceKnockoutBracket(tournament.knockout);
       saveTournament(tournament);
       editingTournamentMatchId = null;
       $('t-edit-modal').classList.add('hidden');
@@ -1438,10 +1643,13 @@ import {
     });
     $('btn-t-edit-clear').addEventListener('click', () => {
       if (!tournament || !editingTournamentMatchId) return;
-      const m = tournament.matches.find((item) => item.id === editingTournamentMatchId);
+      const m =
+        tournament.matches.find((item) => item.id === editingTournamentMatchId) ||
+        tournament.knockout?.matches?.find((item) => item.id === editingTournamentMatchId);
       if (!m) return;
       m.status = 'pending';
       m.result = null;
+      if (tournament.knockout) advanceKnockoutBracket(tournament.knockout);
       saveTournament(tournament);
       editingTournamentMatchId = null;
       $('t-edit-modal').classList.add('hidden');

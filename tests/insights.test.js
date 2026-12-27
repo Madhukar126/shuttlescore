@@ -6,6 +6,8 @@ import {
   computeEloRatings,
   sortPlayersByElo,
   computePlayerStats,
+  computeEloHistory,
+  getClubLeaderboard,
 } from '../js/insights.js';
 import { replayMatch } from '../js/engine.js';
 
@@ -62,4 +64,22 @@ test('computePlayerStats returns win%, Elo, and head-to-head record', () => {
   assert.equal(st.headToHead[0].name, 'Bob');
   assert.equal(st.headToHead[0].won, 1);
   assert.equal(st.headToHead[0].lost, 1);
+});
+
+test('computeEloHistory tracks rating progression and getClubLeaderboard ranks players', () => {
+  // History is newest-first
+  const history = [
+    { nameA: 'Alice', nameB: 'Bob', winner: 'A', date: 'Day 2' },
+    { nameA: 'Alice', nameB: 'Bob', winner: 'B', date: 'Day 1' },
+  ];
+  const pts = computeEloHistory('Alice', history);
+  assert.equal(pts.length, 3);
+  assert.equal(pts[0].rating, 1200);
+  assert.ok(pts[1].rating < 1200); // lost Day 1
+  assert.ok(pts[2].delta > 0);     // won Day 2
+
+  const lb = getClubLeaderboard(history);
+  assert.equal(lb.length, 2);
+  assert.equal(lb[0].matches, 2);
+  assert.equal(lb[0].rating + lb[1].rating, 2400);
 });

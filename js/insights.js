@@ -210,3 +210,73 @@ export function computePlayerStats(playerName, history = []) {
     headToHead: [...h2h.values()].sort((a, b) => b.won + b.lost - (a.won + a.lost)),
   };
 }
+
+/**
+ * Return chronological Elo trajectory for `playerName` starting at `base` (1200).
+ * Each entry: { index, rating, delta, opponent, won, date }.
+ */
+export function computeEloHistory(playerName, history = [], base = 1200, k = 32) {
+  const targetKey = String(playerName || '').trim().toLowerCase();
+  const points = [{ index: 0, rating: base, delta: 0, opponent: 'Start', won: null, date: '' }];
+  if (!targetKey) return points;
+
+  const ratings = new Map();
+  const getRating = (name) => {
+    const key = name.toLowerCase();
+    if (!ratings.has(key)) ratings.set(key, base);
+    return ratings.get(key);
+  };
+
+  const chronological = history.slice().reverse();
+  for (const m of chronological) {
+    if (!m || (m.winner !== 'A' && m.winner !== 'B')) continue;
+    const teamA = String(m.nameA || '').split('/').map((s) => s.trim()).filter(Boolean);
+    const teamB = String(m.nameB || '').split('/').map((s) => s.trim()).filter(Boolean);
+    if (teamA.length === 0 || teamB.length === 0) continue;
+
+    const avgA = teamA.reduce((acc, n) => acc + getRating(n), 0) / teamA.length;
+    const avgB = teamB.reduce((acc, n) => acc + getRating(n), 0) / teamB.length;
+    const expA = 1 / (1 + Math.pow(10, (avgB - avgA) / 400));
+    const deltaA = k * ((m.winner === 'A' ? 1 : 0) - expA);
+
+    const inA = teamA.some((n) => n.toLowerCase() === targetKey);
+    const inB = teamB.some((n) => n.toLowerCase() === targetKey);
+    const prevTarget = ratings.get(targetKey) ?? base;
+
+    teamA.forEach((n) => ratings.set(n.toLowerCase(), Math.round(getRating(n) + deltaA)));
+    teamB.forEach((n) => ratings.set(n.toLowerCase(), Math.round(getRating(n) - deltaA)));
+
+    if (inA || inB) {
+      const nextTarget = ratings.get(targetKey) ?? base;
+      points.push({
+        index: points.length,
+        rating: nextTarget,
+        delta: nextTarget - prevTarget,
+        opponent: (inA ? teamB : teamA).join(' / '),
+        won: (inA && m.winner === 'A') || (inB && m.winner === 'B'),
+        date: String(m.date || ''),
+      });
+    }
+  }
+  return points;
+}
+
+/**
+ * Return club leaderboard sorted by Elo rating (desc), then matches played.
+ */
+export function getClubLeaderboard(history = [], base = 1200, k = 32) {
+  const eloMap = computeEloRatings(history, base, k);
+  return [...eloMap.values()]
+    .map((entry) => {
+      const st = computePlayerStats(entry.name, history);
+      return {
+        name: entry.name,
+        rating: entry.rating,
+        matches: entry.matches,
+        wins: st.wins,
+        losses: st.losses,
+        winPct: st.winPct,
+      };
+    })
+    .sort((a, b) => b.rating - a.rating || b.wins - a.wins || a.name.localeCompare(b.name));
+}
