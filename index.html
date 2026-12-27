@@ -51,6 +51,9 @@
     <main>
       <!-- ==================== SCOREBOARD TAB ==================== -->
       <section id="tab-scorer" class="tab-panel active" aria-label="Badminton Scoreboard">
+        <!-- Multi-Court Live Match Switcher -->
+        <div id="court-switcher" class="court-switcher" role="tablist" aria-label="Active courts"></div>
+
         <div class="quick-strip card">
           <div class="pill-switch" role="group" aria-label="Mode">
             <button id="mode-singles" class="seg-btn active" type="button">Singles</button>
@@ -361,6 +364,20 @@
             <button id="btn-clear-history" class="btn btn-sm btn-danger-outline" type="button">Clear All</button>
           </div>
           <div id="history-list" class="history-list"></div>
+        </div>
+        <div class="card">
+          <div class="section-header-inline" style="margin-bottom:8px">
+            <div>
+              <h3>Full Backup &amp; Restore</h3>
+              <p class="muted-text">Saves everything in one file: History, Club Rosters, Active Tournament, Courts, Preferences, and Quiz Stats.</p>
+            </div>
+          </div>
+          <div class="history-toolbar" style="margin-bottom:0">
+            <button id="btn-backup-all" class="btn btn-sm btn-primary" type="button">Backup All</button>
+            <label class="btn btn-sm btn-ghost" for="import-backup-file">Restore All</label>
+            <input id="import-backup-file" class="sr-only" type="file" accept=".json,application/json" />
+            <span id="backup-status" class="muted-text"></span>
+          </div>
         </div>
       </section>
       <!-- ==================== TOURNAMENT TAB ==================== -->

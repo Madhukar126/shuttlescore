@@ -12,11 +12,15 @@ import {
   savePrefs,
   loadLiveMatch,
   saveLiveMatch,
+  loadCourtsState,
+  saveCourtsState,
   loadHistory,
   saveHistory,
   exportHistoryJSON,
   exportHistoryCSV,
   parseImportedHistory,
+  exportFullBackup,
+  parseFullBackup,
   loadTournament,
   saveTournament,
   clearTournament,
@@ -49,15 +53,25 @@ import {
 (() => {
   'use strict';
 
-  // ---- App State ----
+  // ---- App State (Multi-Court aware) ----
   const prefs = loadPrefs();
-  const savedLive = loadLiveMatch();
+  const initialCourts = loadCourtsState();
+  let courts = initialCourts.courts.map((c) => ({
+    ...c,
+    config: normalizeConfig(c.config || DEFAULT_CONFIG),
+    events: Array.isArray(c.events) ? c.events : [],
+    redoStack: Array.isArray(c.redoStack) ? c.redoStack : [],
+    historySavedId: c.historySavedId ?? null,
+    tournamentMatchId: c.tournamentMatchId ?? null,
+  }));
+  let activeCourtId = initialCourts.activeId;
+  let activeCourt = courts.find((c) => c.id === activeCourtId) || courts[0];
 
-  let config = savedLive ? normalizeConfig(savedLive.config) : normalizeConfig(DEFAULT_CONFIG);
-  let events = savedLive ? savedLive.events : [];
-  let redoStack = savedLive ? savedLive.redoStack : [];
-  let historySavedId = savedLive ? savedLive.historySavedId : null;
-  let activeTournamentMatchId = savedLive ? savedLive.tournamentMatchId : null;
+  let config = normalizeConfig(activeCourt.config);
+  let events = activeCourt.events;
+  let redoStack = activeCourt.redoStack;
+  let historySavedId = activeCourt.historySavedId;
+  let activeTournamentMatchId = activeCourt.tournamentMatchId;
   let tournament = loadTournament();
   let editingTournamentMatchId = null;
   let history = loadHistory();
@@ -111,8 +125,137 @@ import {
     $('btn-theme-toggle').textContent = prefs.theme === 'night' ? '☀ Sunlit' : '🌙 Night';
   }
 
+  function syncActiveCourtSlot() {
+    const slot = courts.find((c) => c.id === activeCourtId);
+    if (!slot) return;
+    slot.config = config;
+    slot.events = events;
+    slot.redoStack = redoStack;
+    slot.historySavedId = historySavedId;
+    slot.tournamentMatchId = activeTournamentMatchId;
+  }
+
   function persistLive() {
+    syncActiveCourtSlot();
+    saveCourtsState(activeCourtId, courts);
+    // Keep legacy key mirrored for backwards safety
     saveLiveMatch({ config, events, redoStack, historySavedId, tournamentMatchId: activeTournamentMatchId });
+    renderCourtSwitcher();
+  }
+
+  function syncNameInputsFromConfig() {
+    $('name-A1').value = config.names.A[0];
+    $('name-A2').value = config.names.A[1];
+    $('name-B1').value = config.names.B[0];
+    $('name-B2').value = config.names.B[1];
+  }
+
+  function switchCourt(courtId) {
+    if (courtId === activeCourtId) return;
+    syncActiveCourtSlot();
+    const target = courts.find((c) => c.id === courtId);
+    if (!target) return;
+    activeCourtId = target.id;
+    config = normalizeConfig(target.config);
+    events = target.events;
+    redoStack = target.redoStack;
+    historySavedId = target.historySavedId;
+    activeTournamentMatchId = target.tournamentMatchId;
+    stopIntervalCountdown();
+    currentState = replayMatch(config, events);
+    saveCourtsState(activeCourtId, courts);
+    syncNameInputsFromConfig();
+    renderScoreboard();
+    renderCourtSwitcher();
+  }
+
+  function addCourt() {
+    if (courts.length >= 4) return;
+    syncActiveCourtSlot();
+    const nextNum = Math.max(0, ...courts.map((c) => Number(c.id.replace('court-', '')) || 0)) + 1;
+    const newId = `court-${nextNum}`;
+    const fresh = {
+      id: newId,
+      label: `Court ${courts.length + 1}`,
+      config: normalizeConfig({
+        ...DEFAULT_CONFIG,
+        format: config.format,
+        mode: config.mode,
+      }),
+      events: [],
+      redoStack: [],
+      historySavedId: null,
+      tournamentMatchId: null,
+    };
+    courts.push(fresh);
+    switchCourt(newId);
+  }
+
+  function removeCourt(courtId) {
+    if (courts.length <= 1) return;
+    const target = courts.find((c) => c.id === courtId);
+    if (!target) return;
+    if (target.events.length > 0 && !window.confirm(`Close ${target.label} and clear its active score?`)) return;
+    courts = courts.filter((c) => c.id !== courtId);
+    courts.forEach((c, idx) => { c.label = `Court ${idx + 1}`; });
+    if (activeCourtId === courtId) {
+      activeCourtId = courts[0].id;
+      const next = courts[0];
+      config = normalizeConfig(next.config);
+      events = next.events;
+      redoStack = next.redoStack;
+      historySavedId = next.historySavedId;
+      activeTournamentMatchId = next.tournamentMatchId;
+      stopIntervalCountdown();
+      currentState = replayMatch(config, events);
+      syncNameInputsFromConfig();
+    }
+    saveCourtsState(activeCourtId, courts);
+    renderScoreboard();
+    renderCourtSwitcher();
+  }
+
+  function renderCourtSwitcher() {
+    const bar = $('court-switcher');
+    if (!bar) return;
+    bar.textContent = '';
+    courts.forEach((c) => {
+      const wrap = document.createElement('div');
+      wrap.className = `court-tab-wrap ${c.id === activeCourtId ? 'active' : ''}`;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.role = 'tab';
+      btn.className = 'court-tab-btn';
+      btn.setAttribute('aria-selected', c.id === activeCourtId ? 'true' : 'false');
+      const snap = c.id === activeCourtId ? currentState : replayMatch(c.config, c.events);
+      btn.textContent = `${c.label} · ${snap.scores.A}–${snap.scores.B}`;
+      btn.addEventListener('click', () => switchCourt(c.id));
+      wrap.appendChild(btn);
+
+      if (courts.length > 1) {
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'court-tab-close';
+        closeBtn.setAttribute('aria-label', `Close ${c.label}`);
+        closeBtn.textContent = '×';
+        closeBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          removeCourt(c.id);
+        });
+        wrap.appendChild(closeBtn);
+      }
+      bar.appendChild(wrap);
+    });
+
+    if (courts.length < 4) {
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'court-add-btn';
+      addBtn.textContent = '+ Court';
+      addBtn.addEventListener('click', addCourt);
+      bar.appendChild(addBtn);
+    }
   }
 
   function commitEvent(ev, opts = {}) {
@@ -1626,6 +1769,88 @@ import {
       e.target.value = '';
     });
 
+    // Full Backup & Restore Everything
+    $('btn-backup-all').addEventListener('click', () => {
+      syncActiveCourtSlot();
+      const json = exportFullBackup({
+        history,
+        rosters: savedRosters,
+        tournament,
+        prefs,
+        quizMisses,
+        courtsState: { activeId: activeCourtId, courts },
+      });
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `shuttlescore-full-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      $('backup-status').textContent = `Backed up ${history.length} matches, ${Object.keys(savedRosters).length} roster(s), ${courts.length} court(s).`;
+    });
+
+    $('import-backup-file').addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const text = await file.text();
+      const res = parseFullBackup(text);
+      if (!res.ok) {
+        $('backup-status').textContent = `Restore error: ${res.error}`;
+        e.target.value = '';
+        return;
+      }
+      if (!window.confirm('Restore full backup and replace current History, Rosters, Tournament, Courts, and Preferences?')) {
+        e.target.value = '';
+        return;
+      }
+      const b = res.backup;
+      history = b.history;
+      saveHistory(history);
+      savedRosters = b.rosters;
+      saveRosters(savedRosters);
+      tournament = b.tournament;
+      if (tournament) saveTournament(tournament);
+      else clearTournament();
+      quizMisses = b.quizMisses;
+      saveQuizMisses(quizMisses);
+      if (b.prefs) {
+        Object.assign(prefs, b.prefs);
+        savePrefs(prefs);
+        applyTheme();
+        $('pref-voice').checked = prefs.voice;
+        $('pref-vibrate').checked = prefs.vibrate;
+        $('pref-wakelock').checked = prefs.wakeLock;
+      }
+      if (b.courtsState && b.courtsState.courts.length > 0) {
+        courts = b.courtsState.courts.map((c) => ({
+          ...c,
+          config: normalizeConfig(c.config),
+          events: Array.isArray(c.events) ? c.events : [],
+          redoStack: Array.isArray(c.redoStack) ? c.redoStack : [],
+          historySavedId: c.historySavedId ?? null,
+          tournamentMatchId: c.tournamentMatchId ?? null,
+        }));
+        activeCourtId = courts.some((c) => c.id === b.courtsState.activeId) ? b.courtsState.activeId : courts[0].id;
+        const active = courts.find((c) => c.id === activeCourtId) || courts[0];
+        config = normalizeConfig(active.config);
+        events = active.events;
+        redoStack = active.redoStack;
+        historySavedId = active.historySavedId;
+        activeTournamentMatchId = active.tournamentMatchId;
+        saveCourtsState(activeCourtId, courts);
+        currentState = replayMatch(config, events);
+        syncNameInputsFromConfig();
+      }
+      renderRosterOptions();
+      renderTournament();
+      renderHistory();
+      renderScoreboard();
+      renderCourtSwitcher();
+      $('backup-status').textContent = `Restored ${history.length} matches, ${Object.keys(savedRosters).length} roster(s), ${courts.length} court(s).`;
+      e.target.value = '';
+    });
+
     // Keyboard shortcuts (Scoreboard + Rules 3D Theater)
     document.addEventListener('keydown', (e) => {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
@@ -1885,7 +2110,14 @@ import {
   renderHistory();
   renderTournament();
   renderScoreboard();
+  renderCourtSwitcher();
   selectClip(0, 'legal', false);
+
+  // Respect PWA shortcut query param (?tab=scorer|rules|history|tournament)
+  const startTab = new URLSearchParams(window.location.search).get('tab');
+  if (['scorer', 'rules', 'history', 'tournament'].includes(startTab)) {
+    switchTab(startTab);
+  }
   durationTicker = setInterval(() => {
     if (config.startedAt && !currentState.matchOver) {
       const d = fmtMMSS(Math.round((Date.now() - config.startedAt) / 1000));

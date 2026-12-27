@@ -8,6 +8,7 @@ const PREFS_KEY = 'shuttlescore_prefs_v2';
 const TOURNAMENT_KEY = 'shuttlescore_tournament_v1';
 const ROSTERS_KEY = 'shuttlescore_rosters_v1';
 const QUIZ_MISS_KEY = 'shuttlescore_quiz_misses_v1';
+const COURTS_KEY = 'shuttlescore_courts_v1';
 
 function safeParse(raw, fallback) {
   if (!raw) return fallback;
@@ -125,6 +126,50 @@ export function clearLiveMatch() {
     localStorage.removeItem(LIVE_KEY);
   } catch {
     // Ignore
+  }
+}
+
+export function loadCourtsState() {
+  const data = safeParse(localStorage.getItem(COURTS_KEY), null);
+  if (data && typeof data === 'object' && Array.isArray(data.courts) && data.courts.length > 0) {
+    const courts = data.courts.filter(
+      (c) => c && typeof c.id === 'string' && c.config && Array.isArray(c.events)
+    );
+    if (courts.length > 0) {
+      const activeId = courts.some((c) => c.id === data.activeId) ? data.activeId : courts[0].id;
+      return { activeId, courts };
+    }
+  }
+  // Migrate legacy single live match seamlessly into Court 1
+  const legacy = loadLiveMatch();
+  return {
+    activeId: 'court-1',
+    courts: [
+      {
+        id: 'court-1',
+        label: 'Court 1',
+        config: legacy ? legacy.config : null,
+        events: legacy ? legacy.events : [],
+        redoStack: legacy ? legacy.redoStack : [],
+        historySavedId: legacy ? legacy.historySavedId : null,
+        tournamentMatchId: legacy ? legacy.tournamentMatchId : null,
+      },
+    ],
+  };
+}
+
+export function saveCourtsState(activeId, courts) {
+  try {
+    localStorage.setItem(
+      COURTS_KEY,
+      JSON.stringify({
+        activeId,
+        courts,
+        savedAt: Date.now(),
+      })
+    );
+  } catch {
+    // Ignore quota errors
   }
 }
 
@@ -246,4 +291,94 @@ export function parseImportedHistory(jsonText) {
     return { ok: false, error: 'No valid match records found in file.' };
   }
   return { ok: true, matches: valid, skipped: list.length - valid.length };
+}
+
+/**
+ * Build a complete JSON backup covering history, rosters, tournament, prefs, quiz progress, and courts.
+ */
+export function exportFullBackup({ history = [], rosters = {}, tournament = null, prefs = {}, quizMisses = {}, courtsState = null } = {}) {
+  return JSON.stringify(
+    {
+      app: 'ShuttleScore',
+      kind: 'full-backup',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      history,
+      rosters,
+      tournament,
+      prefs,
+      quizMisses,
+      courtsState,
+    },
+    null,
+    2
+  );
+}
+
+/**
+ * Strictly validate and parse a ShuttleScore full backup file.
+ */
+export function parseFullBackup(jsonText) {
+  if (typeof jsonText !== 'string' || !jsonText.trim()) {
+    return { ok: false, error: 'Backup file is empty.' };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    return { ok: false, error: 'Invalid JSON syntax.' };
+  }
+  if (!parsed || typeof parsed !== 'object' || parsed.app !== 'ShuttleScore' || parsed.kind !== 'full-backup') {
+    return { ok: false, error: 'Not a valid ShuttleScore full backup file.' };
+  }
+  const history = Array.isArray(parsed.history) ? parsed.history.filter(validateHistoryEntry) : [];
+  const rosters = {};
+  if (parsed.rosters && typeof parsed.rosters === 'object' && !Array.isArray(parsed.rosters)) {
+    for (const [k, v] of Object.entries(parsed.rosters)) {
+      if (typeof k === 'string' && Array.isArray(v) && v.every((n) => typeof n === 'string')) {
+        rosters[k.slice(0, 40)] = v.map((n) => n.slice(0, 32));
+      }
+    }
+  }
+  const tournament =
+    parsed.tournament &&
+    typeof parsed.tournament === 'object' &&
+    Array.isArray(parsed.tournament.players) &&
+    Array.isArray(parsed.tournament.matches)
+      ? parsed.tournament
+      : null;
+  const prefs =
+    parsed.prefs && typeof parsed.prefs === 'object' && !Array.isArray(parsed.prefs)
+      ? {
+          theme: parsed.prefs.theme === 'night' ? 'night' : 'sunlit',
+          sound: parsed.prefs.sound !== false,
+          voice: Boolean(parsed.prefs.voice),
+          vibrate: parsed.prefs.vibrate !== false,
+          wakeLock: Boolean(parsed.prefs.wakeLock),
+        }
+      : null;
+  const quizMisses = {};
+  if (parsed.quizMisses && typeof parsed.quizMisses === 'object' && !Array.isArray(parsed.quizMisses)) {
+    for (const [k, v] of Object.entries(parsed.quizMisses)) {
+      if (typeof k === 'string' && Number.isFinite(Number(v)) && Number(v) >= 0) {
+        quizMisses[k.slice(0, 40)] = Math.floor(Number(v));
+      }
+    }
+  }
+  const courtsState =
+    parsed.courtsState &&
+    typeof parsed.courtsState === 'object' &&
+    Array.isArray(parsed.courtsState.courts) &&
+    parsed.courtsState.courts.length > 0
+      ? {
+          activeId: String(parsed.courtsState.activeId || parsed.courtsState.courts[0].id),
+          courts: parsed.courtsState.courts.filter(
+            (c) => c && typeof c.id === 'string' && c.config && Array.isArray(c.events)
+          ),
+        }
+      : null;
+  return {
+    ok: true,
+    backup: { history, rosters, tournament, prefs, quizMisses, courtsState },
+  };
 }
