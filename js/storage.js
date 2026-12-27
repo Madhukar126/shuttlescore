@@ -1,0 +1,208 @@
+/**
+ * Local storage persistence for live match autosave, preferences, and match history.
+ */
+
+const LIVE_KEY = 'shuttlescore_live_v2';
+const HISTORY_KEY = 'shuttlescore_history_v2';
+const PREFS_KEY = 'shuttlescore_prefs_v2';
+const TOURNAMENT_KEY = 'shuttlescore_tournament_v1';
+const ROSTERS_KEY = 'shuttlescore_rosters_v1';
+const QUIZ_MISS_KEY = 'shuttlescore_quiz_misses_v1';
+
+function safeParse(raw, fallback) {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+export function loadPrefs() {
+  const raw = safeParse(localStorage.getItem(PREFS_KEY), {});
+  return {
+    theme: raw.theme === 'night' ? 'night' : 'sunlit',
+    sound: raw.sound !== false,
+    voice: Boolean(raw.voice),
+    vibrate: raw.vibrate !== false,
+    wakeLock: Boolean(raw.wakeLock),
+  };
+}
+
+export function savePrefs(prefs) {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function loadLiveMatch() {
+  const data = safeParse(localStorage.getItem(LIVE_KEY), null);
+  if (!data || typeof data !== 'object' || !data.config || !Array.isArray(data.events)) {
+    return null;
+  }
+  return {
+    config: data.config,
+    events: data.events,
+    redoStack: Array.isArray(data.redoStack) ? data.redoStack : [],
+    savedAt: typeof data.savedAt === 'number' ? data.savedAt : Date.now(),
+    historySavedId: data.historySavedId ?? null,
+    tournamentMatchId: data.tournamentMatchId ?? null,
+  };
+}
+
+export function saveLiveMatch(payload) {
+  try {
+    localStorage.setItem(
+      LIVE_KEY,
+      JSON.stringify({
+        config: payload.config,
+        events: payload.events,
+        redoStack: payload.redoStack || [],
+        savedAt: Date.now(),
+        historySavedId: payload.historySavedId ?? null,
+        tournamentMatchId: payload.tournamentMatchId ?? null,
+      })
+    );
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function loadTournament() {
+  const data = safeParse(localStorage.getItem(TOURNAMENT_KEY), null);
+  if (!data || typeof data !== 'object' || !Array.isArray(data.players) || !Array.isArray(data.matches)) {
+    return null;
+  }
+  return data;
+}
+
+export function saveTournament(tournament) {
+  try {
+    localStorage.setItem(TOURNAMENT_KEY, JSON.stringify(tournament));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function clearTournament() {
+  try {
+    localStorage.removeItem(TOURNAMENT_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadRosters() {
+  const data = safeParse(localStorage.getItem(ROSTERS_KEY), {});
+  return data && typeof data === 'object' ? data : {};
+}
+
+export function saveRosters(rosters) {
+  try {
+    localStorage.setItem(ROSTERS_KEY, JSON.stringify(rosters));
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadQuizMisses() {
+  const data = safeParse(localStorage.getItem(QUIZ_MISS_KEY), {});
+  return data && typeof data === 'object' ? data : {};
+}
+
+export function saveQuizMisses(misses) {
+  try {
+    localStorage.setItem(QUIZ_MISS_KEY, JSON.stringify(misses));
+  } catch {
+    // Ignore
+  }
+}
+
+export function clearLiveMatch() {
+  try {
+    localStorage.removeItem(LIVE_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadHistory() {
+  const list = safeParse(localStorage.getItem(HISTORY_KEY), []);
+  return Array.isArray(list) ? list.filter(validateHistoryEntry) : [];
+}
+
+export function saveHistory(list) {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(list));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function validateHistoryEntry(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  if (typeof entry.id !== 'string' && typeof entry.id !== 'number') return false;
+  if (typeof entry.date !== 'string') return false;
+  if (entry.mode !== 'singles' && entry.mode !== 'doubles') return false;
+  if (typeof entry.format !== 'string') return false;
+  if (typeof entry.nameA !== 'string' || typeof entry.nameB !== 'string') return false;
+  if (entry.winner !== 'A' && entry.winner !== 'B') return false;
+  if (!Array.isArray(entry.completedGames)) return false;
+  const gamesValid = entry.completedGames.every(
+    (g) => g && typeof g.A === 'number' && typeof g.B === 'number' && (g.winner === 'A' || g.winner === 'B')
+  );
+  if (!gamesValid) return false;
+  return true;
+}
+
+export function exportHistoryJSON(list) {
+  return JSON.stringify(
+    {
+      app: 'ShuttleScore',
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      matches: list,
+    },
+    null,
+    2
+  );
+}
+
+/**
+ * Validate and parse imported JSON history text.
+ * Returns { ok: true, matches } or { ok: false, error }.
+ */
+export function parseImportedHistory(jsonText) {
+  if (typeof jsonText !== 'string' || !jsonText.trim()) {
+    return { ok: false, error: 'File is empty.' };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    return { ok: false, error: 'Invalid JSON syntax.' };
+  }
+  const list = Array.isArray(parsed) ? parsed : parsed?.matches;
+  if (!Array.isArray(list)) {
+    return { ok: false, error: 'Expected a ShuttleScore export object with a "matches" array.' };
+  }
+  const valid = list.filter(validateHistoryEntry).map((m) => ({
+    id: String(m.id),
+    date: m.date.slice(0, 64),
+    mode: m.mode,
+    format: m.format.slice(0, 24),
+    nameA: m.nameA.slice(0, 72),
+    nameB: m.nameB.slice(0, 72),
+    gamesWonA: Number.isFinite(m.gamesWonA) ? m.gamesWonA : m.completedGames.filter((g) => g.winner === 'A').length,
+    gamesWonB: Number.isFinite(m.gamesWonB) ? m.gamesWonB : m.completedGames.filter((g) => g.winner === 'B').length,
+    winner: m.winner,
+    completedGames: m.completedGames.map((g) => ({ A: g.A, B: g.B, winner: g.winner })),
+    durationSeconds: Number.isFinite(m.durationSeconds) ? m.durationSeconds : 0,
+  }));
+  if (valid.length === 0 && list.length > 0) {
+    return { ok: false, error: 'No valid match records found in file.' };
+  }
+  return { ok: true, matches: valid, skipped: list.length - valid.length };
+}

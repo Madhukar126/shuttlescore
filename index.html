@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="sunlit">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#1b6b4d" />
+  <meta name="description" content="ShuttleScore: one-handed courtside badminton scorer and BWF rules academy." />
+  <title>ShuttleScore — Badminton Scorer &amp; Rules Academy</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="./css/tokens.css" />
+  <link rel="stylesheet" href="./css/app.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Service Worker Update Banner (never reloads automatically during a match) -->
+    <div id="update-banner" class="update-banner hidden" role="status">
+      <span>A new version of ShuttleScore is ready.</span>
+      <button id="btn-sw-update" class="btn btn-sm btn-ghost" type="button">Update</button>
+    </div>
+
+    <div class="umpire-exit-bar hidden">
+      <button id="btn-exit-umpire" class="btn btn-sm btn-ghost" type="button">✕ Exit Umpire Mode</button>
+    </div>
+
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="24" height="24" fill="none">
+            <circle cx="10" cy="22" r="4.5" fill="currentColor" />
+            <path d="M13.5 18.5L26 6M14.5 21.5L28 11.5M11.5 17.5L21 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+        </span>
+        <div>
+          <h1>ShuttleScore</h1>
+          <p class="subtitle">Courtside Scorer &amp; BWF Rules Academy</p>
+        </div>
+      </div>
+
+      <nav class="main-nav" aria-label="Primary navigation">
+        <button class="nav-btn active" data-tab="scorer" type="button">Scoreboard</button>
+        <button class="nav-btn" data-tab="rules" type="button">Rules</button>
+        <button class="nav-btn" data-tab="history" type="button">History <span id="history-count" class="badge-pill">0</span></button>
+        <button class="nav-btn" data-tab="tournament" type="button">Tournament</button>
+      </nav>
+    </header>
+
+    <main>
+      <!-- ==================== SCOREBOARD TAB ==================== -->
+      <section id="tab-scorer" class="tab-panel active" aria-label="Badminton Scoreboard">
+        <div class="quick-strip card">
+          <div class="pill-switch" role="group" aria-label="Mode">
+            <button id="mode-singles" class="seg-btn active" type="button">Singles</button>
+            <button id="mode-doubles" class="seg-btn" type="button">Doubles</button>
+          </div>
+          <div class="pill-switch" role="group" aria-label="Format">
+            <button class="seg-btn format-btn active" data-format="bo3-15" type="button">Bo3 · 15</button>
+            <button class="seg-btn format-btn" data-format="bo3-21" type="button">Bo3 · 21</button>
+            <button class="seg-btn format-btn" data-format="single-21" type="button">1 × 21</button>
+          </div>
+          <div class="strip-actions">
+            <span id="match-timer" class="timer-display" aria-label="Match duration">00:00</span>
+            <button id="btn-voice-score" class="btn btn-sm btn-ghost" type="button" title="Hands-free voice scoring">🎤 Voice</button>
+            <button id="btn-theme-toggle" class="btn btn-sm btn-ghost" type="button" title="Toggle sunlit or night court theme">🌙 Night</button>
+            <button id="btn-umpire-mode" class="btn btn-sm btn-ghost" type="button" title="Full-screen umpire mode">⛶ Umpire</button>
+            <button id="btn-open-setup" class="btn btn-sm btn-ghost" type="button">⚙ Setup</button>
+            <button id="btn-new-match" class="btn btn-sm btn-primary" type="button">New</button>
+          </div>
+        </div>
+
+        <div id="voice-status" class="voice-status hidden" role="status" aria-live="polite"></div>
+
+        <div id="status-banner" class="status-banner hidden" role="status" aria-live="polite">
+          <span id="status-text"></span>
+          <div class="strip-actions">
+            <span id="interval-countdown" class="timer-display hidden">01:00</span>
+            <button id="btn-skip-interval" class="btn btn-sm btn-ghost hidden" type="button">Dismiss</button>
+            <button id="btn-share-result" class="btn btn-sm btn-primary hidden" type="button">Share Image</button>
+          </div>
+        </div>
+
+        <!-- Doubles next-game serve picker banner -->
+        <div id="doubles-serve-banner" class="status-banner hidden" role="region" aria-label="Choose starting server and receiver for new game">
+          <span id="doubles-serve-prompt">Game 2 — Pick starting server &amp; receiver:</span>
+          <div class="strip-actions">
+            <select id="next-server-player" aria-label="Starting server"></select>
+            <select id="next-receiver-player" aria-label="Starting receiver"></select>
+            <button id="btn-confirm-game-serve" class="btn btn-sm btn-primary" type="button">Set</button>
+          </div>
+        </div>
+
+        <div id="scoreboard-grid" class="scoreboard-grid">
+          <!-- Side A -->
+          <article id="card-A" class="player-card side-a" data-side="A">
+            <div class="card-top">
+              <div class="player-meta">
+                <span id="team-name-A" class="team-label">Player A1</span>
+                <span id="serve-badge-A" class="serve-badge">SERVING</span>
+                <span id="point-badge-A" class="point-badge hidden">GAME POINT</span>
+              </div>
+              <div class="games-won">
+                <span class="games-label">Games</span>
+                <span id="games-A" class="games-value">0</span>
+              </div>
+            </div>
+
+            <button id="score-btn-A" class="score-tap-area" type="button" aria-label="Add point to Side A">
+              <span class="court-line-overlay" aria-hidden="true"></span>
+              <span id="score-A" class="score-number" aria-live="polite">0</span>
+              <span class="tap-hint">+1 Point (A)</span>
+            </button>
+
+            <div class="card-footer">
+              <span id="court-side-A" class="court-side-info">Right (Even)</span>
+              <button class="btn-sub-point" data-sub="A" type="button" aria-label="Remove Side A last point in this game">−1</button>
+            </div>
+          </article>
+
+          <!-- Center Net & Mini Court -->
+          <aside class="center-panel card">
+            <div class="game-indicator">
+              <span class="label">Game</span>
+              <strong id="current-game">1</strong>
+              <span id="games-target" class="muted-text">of 3</span>
+            </div>
+
+            <div>
+              <span class="label">Active Serve Box</span>
+              <div class="mini-court" aria-label="Mini court showing server and receiver">
+                <div class="mini-half">
+                  <div id="mc-left-top" class="mini-box">Left</div>
+                  <div id="mc-left-bot" class="mini-box">Right</div>
+                </div>
+                <div class="mini-net"></div>
+                <div class="mini-half">
+                  <div id="mc-right-top" class="mini-box">Right</div>
+                  <div id="mc-right-bot" class="mini-box">Left</div>
+                </div>
+              </div>
+              <p id="serve-instruction" class="serve-instruction"></p>
+            </div>
+
+            <div>
+              <span class="label">Games</span>
+              <div id="completed-games"><span class="muted-text">—</span></div>
+            </div>
+          </aside>
+
+          <!-- Side B -->
+          <article id="card-B" class="player-card side-b" data-side="B">
+            <div class="card-top">
+              <div class="player-meta">
+                <span id="team-name-B" class="team-label">Player B1</span>
+                <span id="serve-badge-B" class="serve-badge hidden">SERVING</span>
+                <span id="point-badge-B" class="point-badge hidden">GAME POINT</span>
+              </div>
+              <div class="games-won">
+                <span class="games-label">Games</span>
+                <span id="games-B" class="games-value">0</span>
+              </div>
+            </div>
+
+            <button id="score-btn-B" class="score-tap-area" type="button" aria-label="Add point to Side B">
+              <span class="court-line-overlay" aria-hidden="true"></span>
+              <span id="score-B" class="score-number" aria-live="polite">0</span>
+              <span class="tap-hint">+1 Point (L)</span>
+            </button>
+
+            <div class="card-footer">
+              <span id="court-side-B" class="court-side-info">Right (Even)</span>
+              <button class="btn-sub-point" data-sub="B" type="button" aria-label="Remove Side B last point in this game">−1</button>
+            </div>
+          </article>
+        </div>
+
+        <!-- Action Bar -->
+        <div class="action-bar card" role="toolbar" aria-label="Match actions">
+          <button id="btn-undo" class="dock-btn" type="button" disabled>↺ Undo</button>
+          <button id="btn-redo" class="dock-btn" type="button" disabled>↻ Redo</button>
+          <button id="btn-let" class="dock-btn dock-let" type="button">Let</button>
+          <button id="btn-fault" class="dock-btn dock-fault" type="button">Fault</button>
+          <button id="btn-swap-ends" class="dock-btn" type="button">⇄ Swap</button>
+          <button id="btn-sound-toggle" class="dock-btn" type="button">🔊 On</button>
+        </div>
+
+        <!-- Insights & Rally Log -->
+        <div class="two-col-grid">
+          <div class="card">
+            <div class="section-header-inline">
+              <h2>Match Insights</h2>
+              <span id="format-summary" class="muted-text"></span>
+            </div>
+            <div class="insights-stats">
+              <div class="stat-tile"><strong id="stat-serve-a">0%</strong><span>A Serve Win</span></div>
+              <div class="stat-tile"><strong id="stat-serve-b">0%</strong><span>B Serve Win</span></div>
+              <div class="stat-tile"><strong id="stat-run">—</strong><span>Longest Run</span></div>
+              <div class="stat-tile"><strong id="stat-duration">00:00</strong><span>Duration</span></div>
+            </div>
+            <svg id="momentum-svg" class="momentum-chart" viewBox="0 0 360 72" role="img" aria-label="Match momentum chart"></svg>
+            <ul id="coach-tips" class="coach-tips"></ul>
+          </div>
+
+          <div class="card">
+            <div class="section-header-inline">
+              <h2>Rally Log</h2>
+              <span class="muted-text">Keys: A/1 · L/2 · Z/Y · F · R</span>
+            </div>
+            <div id="rally-log" class="rally-log"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== RULES TAB ==================== -->
+      <section id="tab-rules" class="tab-panel" aria-label="BWF Rules Academy">
+        <div class="card section-header-inline">
+          <div>
+            <h2>BWF Rules Academy</h2>
+            <p class="muted-text">Plain-language rules including updates effective 4 January 2027.</p>
+          </div>
+          <input id="rules-search" class="search-input" type="search" placeholder="Search rules (e.g. 2027, 1.15, net, let, double)..." aria-label="Search badminton rules" />
+        </div>
+
+        <!-- Interactive 3D Rule Videos & Spot the Fault -->
+        <div id="video-theater" class="card theater-card-pro">
+          <div class="section-header-inline">
+            <div>
+              <h3>3D Rule Videos &amp; Spot the Fault</h3>
+              <p class="muted-text">Drag the court to orbit 360°, switch camera angles, and inspect freeze-frame rulings.</p>
+            </div>
+            <div class="pill-switch" role="group" aria-label="Theater mode">
+              <button id="demo-mode-watch" class="seg-btn active" type="button">3D Clips</button>
+              <button id="demo-mode-quiz" class="seg-btn" type="button">Spot the Fault</button>
+            </div>
+          </div>
+
+          <div class="theater-layout">
+            <div>
+              <div class="video-stage stage-3d-wrap">
+                <div class="video-overlay-badges">
+                  <span id="video-verdict-badge" class="verdict-badge legal">LEGAL</span>
+                </div>
+                <div class="cam-pills" role="group" aria-label="3D camera angle">
+                  <button class="cam-btn" data-cam="broadcast" type="button">TV</button>
+                  <button class="cam-btn active" data-cam="umpire" type="button">Umpire</button>
+                  <button class="cam-btn" data-cam="overhead" type="button">Overhead</button>
+                  <button class="cam-btn" data-cam="net" type="button">Net Cam</button>
+                </div>
+                <canvas id="demo-stage-3d" class="stage-3d-canvas" aria-label="Interactive 3D badminton rule demonstration"></canvas>
+                <div id="video-caption-bar" class="video-caption-bar"></div>
+              </div>
+
+              <div class="video-controls">
+                <button id="vid-play-btn" class="btn btn-sm btn-primary" type="button">▶ Play</button>
+                <button id="vid-restart-btn" class="btn btn-sm btn-ghost" type="button">↺</button>
+                <button id="vid-compare-btn" class="btn btn-sm btn-ghost" type="button">Compare Fault</button>
+                <input id="vid-scrubber" class="vid-scrubber" type="range" min="0" max="100" value="0" aria-label="Clip timeline" />
+                <span id="vid-time" class="vid-time">0.0s</span>
+                <select id="vid-speed" class="vid-speed-select" aria-label="Playback speed">
+                  <option value="0.25">0.25×</option>
+                  <option value="0.5">0.5×</option>
+                  <option value="1" selected>1×</option>
+                  <option value="1.5">1.5×</option>
+                </select>
+              </div>
+
+              <div id="quiz-box" class="quiz-box hidden">
+                <div class="section-header-inline" style="margin-bottom:0">
+                  <strong>Is this play LEGAL, FAULT, or LET?</strong>
+                  <span id="quiz-score" class="muted-text">Score: 0 / 0</span>
+                </div>
+                <div class="quiz-buttons">
+                  <button class="btn btn-sm btn-primary quiz-guess" data-guess="LEGAL" type="button">✓ Legal</button>
+                  <button class="btn btn-sm btn-danger quiz-guess" data-guess="FAULT" type="button">✕ Fault</button>
+                  <button class="btn btn-sm btn-ghost quiz-guess" data-guess="LET" type="button">↻ Let</button>
+                  <button id="btn-next-quiz" class="btn btn-sm btn-ghost hidden" type="button">Next Clip →</button>
+                </div>
+                <p id="quiz-feedback" class="muted-text"></p>
+              </div>
+
+              <p id="video-explanation" class="muted-text" style="margin-top:8px;"></p>
+            </div>
+
+            <aside class="playlist" aria-label="Rule clip playlist">
+              <div class="playlist-header">Clips (8)</div>
+              <div id="video-playlist-items"></div>
+            </aside>
+          </div>
+        </div>
+
+        <!-- Interactive Court Dimensions -->
+        <div class="card">
+          <div class="section-header-inline">
+            <h3>Interactive Court Dimensions</h3>
+            <div class="pill-switch" role="group" aria-label="Court view">
+              <button id="court-view-singles" class="seg-btn active" type="button">Singles (5.18 m)</button>
+              <button id="court-view-doubles" class="seg-btn" type="button">Doubles (6.10 m)</button>
+            </div>
+          </div>
+          <div class="court-svg-wrap">
+            <svg viewBox="0 0 680 340" role="img" aria-label="Official BWF badminton court dimensions">
+              <rect x="0" y="0" width="680" height="340" rx="12" fill="#173a2d" />
+              <rect x="40" y="30" width="600" height="280" fill="#1e6f54" stroke="#f4f7f5" stroke-width="3" />
+              <rect x="40" y="30" width="34" height="280" fill="rgba(250,204,21,0.16)" />
+              <rect x="606" y="30" width="34" height="280" fill="rgba(250,204,21,0.16)" />
+              <rect id="singles-highlight" x="40" y="51" width="600" height="238" fill="rgba(110,231,183,0.18)" stroke="#6ee7b7" stroke-width="2" />
+              <rect id="doubles-highlight" x="40" y="30" width="600" height="280" fill="rgba(110,231,183,0.14)" stroke="#6ee7b7" stroke-width="2" opacity="0" />
+              <line x1="40" y1="51" x2="640" y2="51" stroke="#f4f7f5" stroke-width="2.2" />
+              <line x1="40" y1="289" x2="640" y2="289" stroke="#f4f7f5" stroke-width="2.2" />
+              <line x1="74" y1="30" x2="74" y2="310" stroke="#f4f7f5" stroke-width="2" />
+              <line x1="606" y1="30" x2="606" y2="310" stroke="#f4f7f5" stroke-width="2" />
+              <line x1="251" y1="30" x2="251" y2="310" stroke="#f4f7f5" stroke-width="2.2" />
+              <line x1="429" y1="30" x2="429" y2="310" stroke="#f4f7f5" stroke-width="2.2" />
+              <line x1="40" y1="170" x2="251" y2="170" stroke="#f4f7f5" stroke-width="2.2" />
+              <line x1="429" y1="170" x2="640" y2="170" stroke="#f4f7f5" stroke-width="2.2" />
+              <line x1="340" y1="20" x2="340" y2="320" stroke="#facc15" stroke-width="4" stroke-dasharray="6 4" />
+              <text x="340" y="16" text-anchor="middle" fill="#fde68a" font-size="11.5" font-weight="700">NET: 1.55 m posts · 1.524 m centre</text>
+              <text x="295" y="164" text-anchor="middle" fill="#e2e8f0" font-size="10.5">1.98 m</text>
+              <text x="385" y="164" text-anchor="middle" fill="#e2e8f0" font-size="10.5">1.98 m</text>
+              <text x="57" y="174" text-anchor="middle" fill="#fef08a" font-size="9.5" font-weight="700">0.76 m</text>
+              <text x="623" y="174" text-anchor="middle" fill="#fef08a" font-size="9.5" font-weight="700">0.76 m</text>
+              <text x="340" y="330" text-anchor="middle" fill="#e2e8f0" font-size="11.5">Length: 13.4 m · Doubles: 6.1 m · Singles: 5.18 m</text>
+            </svg>
+          </div>
+          <p id="court-caption" class="muted-text" style="text-align:center;margin-top:8px;">Singles: inner side lines (5.18 m wide) and full length (13.4 m).</p>
+        </div>
+
+        <div id="rules-category-pills" class="category-pills"></div>
+        <div id="rules-container" class="rules-grid"></div>
+      </section>
+
+      <!-- ==================== HISTORY TAB ==================== -->
+      <section id="tab-history" class="tab-panel" aria-label="Match History">
+        <div class="card">
+          <div class="section-header-inline">
+            <h2>Match History</h2>
+            <span id="history-status" class="muted-text"></span>
+          </div>
+          <div class="history-toolbar">
+            <input id="history-search" class="search-input" type="search" placeholder="Search player or format..." aria-label="Search match history" />
+            <button id="btn-export-history" class="btn btn-sm btn-ghost" type="button">Export JSON</button>
+            <label class="btn btn-sm btn-ghost" for="import-history-file">Import JSON</label>
+            <input id="import-history-file" class="sr-only" type="file" accept=".json,application/json" />
+            <button id="btn-clear-history" class="btn btn-sm btn-danger-outline" type="button">Clear All</button>
+          </div>
+          <div id="history-list" class="history-list"></div>
+        </div>
+      </section>
+      <!-- ==================== TOURNAMENT TAB ==================== -->
+      <section id="tab-tournament" class="tab-panel" aria-label="Tournament Scheduler">
+        <div class="card">
+          <div class="section-header-inline">
+            <div>
+              <h2>Tournament Scheduler</h2>
+              <p class="muted-text">Type 3–12 player names (4+ for doubles). Auto-schedules matches with zero back-to-back in 5+ singles.</p>
+            </div>
+            <button id="btn-t-reset" class="btn btn-sm btn-danger-outline hidden" type="button">New Tournament</button>
+          </div>
+
+          <div class="tournament-setup-grid">
+            <div class="field">
+              <label for="t-names-input">Player Names (one per line or comma-separated)</label>
+              <textarea id="t-names-input" class="t-textarea" rows="5" placeholder="A&#10;B&#10;C&#10;D&#10;E"></textarea>
+            </div>
+            <div class="t-controls-col">
+              <div class="field">
+                <label for="t-mode">Mode</label>
+                <select id="t-mode">
+                  <option value="singles">Singles (round-robin)</option>
+                  <option value="doubles">Doubles (rotating partners)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="t-format">Match Format</label>
+                <select id="t-format">
+                  <option value="single-15" selected>1 game to 15 (default)</option>
+                  <option value="bo3-15">Best of 3 to 15</option>
+                  <option value="single-21">1 game to 21</option>
+                  <option value="bo3-21">Best of 3 to 21</option>
+                  <option value="bo3-11">Best of 3 to 11 (cap 15)</option>
+                </select>
+              </div>
+              <div class="t-btn-row">
+                <button id="btn-t-generate" class="btn btn-primary" type="button">Generate</button>
+                <button id="btn-t-elo" class="btn btn-ghost" type="button" title="Seed using Elo ratings from History">⚖ Elo Seed</button>
+                <button id="btn-t-shuffle" class="btn btn-ghost" type="button">🔀 Shuffle</button>
+              </div>
+              <div class="t-roster-row">
+                <select id="t-roster-select" aria-label="Saved club rosters">
+                  <option value="">Load saved roster…</option>
+                </select>
+                <button id="btn-t-save-roster" class="btn btn-sm btn-ghost" type="button">Save Roster</button>
+              </div>
+              <p id="t-error" class="t-error hidden" role="alert"></p>
+            </div>
+          </div>
+        </div>
+
+        <div id="t-winner-banner" class="status-banner win hidden" role="status" aria-live="polite"></div>
+
+        <div id="t-active-view" class="two-col-grid hidden">
+          <div class="card">
+            <div class="section-header-inline">
+              <h3>Match Schedule</h3>
+              <span id="t-progress-label" class="muted-text"></span>
+            </div>
+            <div id="t-schedule-list" class="t-schedule-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="section-header-inline">
+              <h3>Live Standings</h3>
+              <span id="t-tie-note" class="muted-text"></span>
+            </div>
+            <div class="table-wrap">
+              <table class="standings-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Player</th>
+                    <th>Elo</th>
+                    <th>P</th>
+                    <th>W</th>
+                    <th>L</th>
+                    <th>GD</th>
+                    <th>PD</th>
+                  </tr>
+                </thead>
+                <tbody id="t-standings-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Tournament Result Correction Modal -->
+  <div id="t-edit-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="t-edit-title">
+    <div class="modal-sheet">
+      <div class="section-header-inline" style="margin-bottom:0">
+        <h2 id="t-edit-title">Edit Match Result</h2>
+        <button id="btn-t-edit-cancel" class="btn btn-sm btn-ghost" type="button">Cancel</button>
+      </div>
+      <p id="t-edit-teams" class="muted-text"></p>
+      <div class="form-grid">
+        <div class="field">
+          <label id="t-edit-label-a" for="t-edit-score-a">Side A Points</label>
+          <input id="t-edit-score-a" type="number" min="0" max="50" value="15" />
+        </div>
+        <div class="field">
+          <label id="t-edit-label-b" for="t-edit-score-b">Side B Points</label>
+          <input id="t-edit-score-b" type="number" min="0" max="50" value="10" />
+        </div>
+      </div>
+      <div class="t-btn-row">
+        <button id="btn-t-edit-save" class="btn btn-primary" type="button">Save Result</button>
+        <button id="btn-t-edit-clear" class="btn btn-danger-outline" type="button">Clear Result</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Setup Sheet Modal -->
+  <div id="setup-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="setup-title">
+    <div class="modal-sheet">
+      <div class="section-header-inline" style="margin-bottom:0">
+        <h2 id="setup-title">Match Setup &amp; Preferences</h2>
+        <button id="btn-close-setup" class="btn btn-sm btn-ghost" type="button">Done</button>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="setup-format">Format</label>
+          <select id="setup-format">
+            <option value="single-15">Single Game to 15 (Tournament)</option>
+            <option value="bo3-15">Best of 3 to 15 (2027 BWF)</option>
+            <option value="bo3-21">Classic Best of 3 to 21</option>
+            <option value="single-21">Single Game to 21</option>
+            <option value="bo3-11">Best of 3 to 11 (cap 15)</option>
+            <option value="bo5-21">Best of 5 to 21</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="setup-first-server">First Serve Side</label>
+          <select id="setup-first-server">
+            <option value="A">Side A</option>
+            <option value="B">Side B</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="name-A1">Side A — Player 1</label>
+          <input id="name-A1" type="text" maxlength="32" value="Player A1" />
+        </div>
+        <div class="field doubles-field">
+          <label for="name-A2">Side A — Player 2</label>
+          <input id="name-A2" type="text" maxlength="32" value="Player A2" />
+        </div>
+        <div class="field">
+          <label for="name-B1">Side B — Player 1</label>
+          <input id="name-B1" type="text" maxlength="32" value="Player B1" />
+        </div>
+        <div class="field doubles-field">
+          <label for="name-B2">Side B — Player 2</label>
+          <input id="name-B2" type="text" maxlength="32" value="Player B2" />
+        </div>
+      </div>
+
+      <div>
+        <div class="toggle-row">
+          <label for="pref-voice">Umpire voice (on-device)</label>
+          <input id="pref-voice" type="checkbox" />
+        </div>
+        <div class="toggle-row">
+          <label for="pref-vibrate">Vibrate on points</label>
+          <input id="pref-vibrate" type="checkbox" checked />
+        </div>
+        <div class="toggle-row">
+          <label for="pref-wakelock">Keep screen awake</label>
+          <input id="pref-wakelock" type="checkbox" />
+        </div>
+      </div>
+
+      <div class="field">
+        <label>Issue Misconduct Card (logs in rally timeline)</label>
+        <div class="t-btn-row">
+          <button class="btn btn-sm btn-ghost card-btn" data-side="A" data-card="yellow" type="button">🟨 A Warn</button>
+          <button class="btn btn-sm btn-ghost card-btn" data-side="A" data-card="red" type="button">🟥 A (+1 B)</button>
+          <button class="btn btn-sm btn-ghost card-btn" data-side="B" data-card="yellow" type="button">🟨 B Warn</button>
+          <button class="btn btn-sm btn-ghost card-btn" data-side="B" data-card="red" type="button">🟥 B (+1 A)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Player Profile & Head-to-Head Modal -->
+  <div id="player-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pm-title">
+    <div class="modal-sheet">
+      <div class="section-header-inline" style="margin-bottom:0">
+        <h2 id="pm-title">Player Profile</h2>
+        <button id="btn-close-pm" class="btn btn-sm btn-ghost" type="button">Close</button>
+      </div>
+      <div class="insights-stats">
+        <div class="stat-tile"><strong id="pm-elo">1200</strong><span>Elo</span></div>
+        <div class="stat-tile"><strong id="pm-wl">0–0</strong><span>W–L</span></div>
+        <div class="stat-tile"><strong id="pm-pct">0%</strong><span>Win %</span></div>
+        <div class="stat-tile"><strong id="pm-played">0</strong><span>Matches</span></div>
+      </div>
+      <div>
+        <strong class="muted-text">Head-to-Head Record</strong>
+        <div id="pm-h2h" class="history-list" style="margin-top:8px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/ui.js"></script>
+</body>
+</html>

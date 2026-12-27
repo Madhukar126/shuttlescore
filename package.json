@@ -1,0 +1,10 @@
+{
+  "name": "shuttlescore",
+  "version": "1.0.0",
+  "description": "ShuttleScore — Courtside badminton scorer and BWF rules academy (PWA)",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/engine.test.js",
+    "serve": "python3 -m http.server 8080"
+  }
+}

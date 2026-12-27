@@ -1,0 +1,1474 @@
+import {
+  DEFAULT_CONFIG,
+  FORMATS,
+  normalizeConfig,
+  replayMatch,
+  removeLastPointInCurrentGame,
+  getUmpireAnnouncement,
+  getDisplayTeamName,
+} from './engine.js';
+import {
+  loadPrefs,
+  savePrefs,
+  loadLiveMatch,
+  saveLiveMatch,
+  loadHistory,
+  saveHistory,
+  exportHistoryJSON,
+  parseImportedHistory,
+  loadTournament,
+  saveTournament,
+  clearTournament,
+  loadRosters,
+  saveRosters,
+  loadQuizMisses,
+  saveQuizMisses,
+} from './storage.js';
+import {
+  parseAndValidateNames,
+  generateSchedule,
+  computeStandings,
+} from './tournament.js';
+import { playChime, speakAnnouncement, vibrate, setWakeLock } from './audio.js';
+import { RULE_CATEGORIES, RULES_DATA } from './rules.js';
+import { CAMERA_PRESETS, CLIPS_3D as DEMO_CLIPS, render3DScene } from './demos3d.js';
+import {
+  parseVoiceCommand,
+  generateCoachingInsights,
+  computeEloRatings,
+  sortPlayersByElo,
+  computePlayerStats,
+} from './insights.js';
+
+(() => {
+  'use strict';
+
+  // ---- App State ----
+  const prefs = loadPrefs();
+  const savedLive = loadLiveMatch();
+
+  let config = savedLive ? normalizeConfig(savedLive.config) : normalizeConfig(DEFAULT_CONFIG);
+  let events = savedLive ? savedLive.events : [];
+  let redoStack = savedLive ? savedLive.redoStack : [];
+  let historySavedId = savedLive ? savedLive.historySavedId : null;
+  let activeTournamentMatchId = savedLive ? savedLive.tournamentMatchId : null;
+  let tournament = loadTournament();
+  let editingTournamentMatchId = null;
+  let history = loadHistory();
+  let currentState = replayMatch(config, events);
+
+  // Double-tap guard (400 ms)
+  const lastTapAt = { A: 0, B: 0 };
+
+  // Interval countdown timer
+  let intervalTimer = null;
+  let intervalRemaining = 0;
+
+  // Match duration ticker
+  let durationTicker = null;
+
+  // Rules & Video Theater state
+  let activeRuleCat = 'All';
+  let theaterMode = 'watch'; // 'watch' | 'quiz'
+  let clipIndex = 0;
+  let clipVariant = 'legal';
+  let vidPlaying = false;
+  let vidProgress = 0;
+  let vidLastTs = null;
+  let vidRaf = null;
+  let quizScore = 0;
+  let quizTotal = 0;
+  let quizAnswered = false;
+  let quizAnswer = 'LEGAL';
+  let quizMisses = loadQuizMisses();
+  let savedRosters = loadRosters();
+  let activeCam = { ...CAMERA_PRESETS.umpire };
+  let activeCamPreset = 'umpire';
+  let dragOrbit = null;
+  let speechRec = null;
+  let voiceListening = false;
+
+  // Service worker update handling
+  let waitingWorker = null;
+
+  const $ = (id) => document.getElementById(id);
+
+  function fmtMMSS(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  }
+
+  function applyTheme() {
+    document.documentElement.setAttribute('data-theme', prefs.theme);
+    $('btn-theme-toggle').textContent = prefs.theme === 'night' ? '☀ Sunlit' : '🌙 Night';
+  }
+
+  function persistLive() {
+    saveLiveMatch({ config, events, redoStack, historySavedId, tournamentMatchId: activeTournamentMatchId });
+  }
+
+  function commitEvent(ev, opts = {}) {
+    if (!config.startedAt) config.startedAt = Date.now();
+    events.push({ ...ev, ts: Date.now() });
+    redoStack = [];
+    currentState = replayMatch(config, events);
+    persistLive();
+
+    const info = currentState.lastEventInfo;
+    if (info?.kind === 'match_win') {
+      playChime('win', prefs.sound);
+      vibrate([40, 30, 60], prefs.vibrate);
+      saveCompletedMatch();
+      stopIntervalCountdown();
+    } else if (info?.kind === 'game_win') {
+      playChime('win', prefs.sound);
+      vibrate([40, 40, 40], prefs.vibrate);
+      startIntervalCountdown(info.intervalSeconds);
+    } else if (info?.kind === 'interval') {
+      playChime('win', prefs.sound);
+      vibrate([50, 40], prefs.vibrate);
+      startIntervalCountdown(info.intervalSeconds);
+    } else if (info?.kind === 'let') {
+      playChime('let', prefs.sound);
+      vibrate(25, prefs.vibrate);
+    } else if (ev.type === 'POINT') {
+      playChime(ev.fault ? 'fault' : 'point', prefs.sound);
+      vibrate(18, prefs.vibrate);
+    }
+
+    if (ev.type === 'POINT' || ev.type === 'LET') {
+      speakAnnouncement(getUmpireAnnouncement(currentState), prefs.voice);
+    }
+
+    renderScoreboard();
+    if (opts.flipSide) animateScoreFlip(opts.flipSide);
+  }
+
+  function scorePoint(side, fault = false) {
+    if (currentState.matchOver) return;
+    const now = Date.now();
+    if (!fault && now - lastTapAt[side] < 400) return; // 400 ms accidental double-tap guard
+    lastTapAt[side] = now;
+    commitEvent({ type: 'POINT', side, fault }, { flipSide: side });
+  }
+
+  function undo() {
+    if (events.length === 0) return;
+    redoStack.push(events.pop());
+    currentState = replayMatch(config, events);
+    stopIntervalCountdown();
+    persistLive();
+    renderScoreboard();
+  }
+
+  function redo() {
+    if (redoStack.length === 0) return;
+    events.push(redoStack.pop());
+    currentState = replayMatch(config, events);
+    persistLive();
+    renderScoreboard();
+  }
+
+  function removeLastPoint(side) {
+    if (currentState.matchOver) return;
+    const next = removeLastPointInCurrentGame(config, events, side);
+    if (next.length === events.length) return;
+    events = next;
+    redoStack = [];
+    currentState = replayMatch(config, events);
+    persistLive();
+    renderScoreboard();
+  }
+
+  function newMatch(skipConfirm = false) {
+    if (!skipConfirm && events.length > 0 && !currentState.matchOver) {
+      if (!window.confirm('Start a new match and clear the current live score?')) return;
+    }
+    config = normalizeConfig({ ...config, startedAt: null });
+    events = [];
+    redoStack = [];
+    historySavedId = null;
+    activeTournamentMatchId = null;
+    stopIntervalCountdown();
+    currentState = replayMatch(config, events);
+    persistLive();
+    renderScoreboard();
+  }
+
+  function saveCompletedMatch() {
+    if (historySavedId) return;
+    const id = String(Date.now());
+    historySavedId = id;
+    const entry = {
+      id,
+      date: new Date().toLocaleString(),
+      mode: config.mode,
+      format: config.format,
+      nameA: getDisplayTeamName(config, 'A'),
+      nameB: getDisplayTeamName(config, 'B'),
+      gamesWonA: currentState.gamesWon.A,
+      gamesWonB: currentState.gamesWon.B,
+      winner: currentState.winner,
+      completedGames: currentState.completedGames.map((g) => ({ A: g.A, B: g.B, winner: g.winner })),
+      durationSeconds: currentState.insights.durationSeconds,
+    };
+    history.unshift(entry);
+    saveHistory(history);
+
+    // If this match belongs to the active tournament, save its result back automatically
+    if (activeTournamentMatchId && tournament) {
+      const m = tournament.matches.find((item) => item.id === activeTournamentMatchId);
+      if (m) {
+        m.status = 'completed';
+        m.result = {
+          winner: currentState.winner,
+          games: currentState.completedGames.map((g) => ({ A: g.A, B: g.B, winner: g.winner })),
+        };
+        saveTournament(tournament);
+        renderTournament();
+      }
+      activeTournamentMatchId = null;
+    }
+
+    persistLive();
+    renderHistory();
+  }
+
+  function animateScoreFlip(side) {
+    const el = $(`score-${side}`);
+    if (!el) return;
+    el.classList.remove('flip');
+    void el.offsetWidth;
+    el.classList.add('flip');
+  }
+
+  // ---- Interval Countdown ----
+  function startIntervalCountdown(seconds) {
+    stopIntervalCountdown();
+    intervalRemaining = seconds;
+    const cdEl = $('interval-countdown');
+    const skipBtn = $('btn-skip-interval');
+    cdEl.classList.remove('hidden');
+    skipBtn.classList.remove('hidden');
+    cdEl.textContent = fmtMMSS(intervalRemaining);
+    intervalTimer = setInterval(() => {
+      intervalRemaining -= 1;
+      if (intervalRemaining <= 0) {
+        stopIntervalCountdown();
+        playChime('point', prefs.sound);
+        speakAnnouncement('Play', prefs.voice);
+      } else {
+        cdEl.textContent = fmtMMSS(intervalRemaining);
+      }
+    }, 1000);
+  }
+
+  function stopIntervalCountdown() {
+    if (intervalTimer) {
+      clearInterval(intervalTimer);
+      intervalTimer = null;
+    }
+    $('interval-countdown').classList.add('hidden');
+    $('btn-skip-interval').classList.add('hidden');
+  }
+
+  // ---- Render Scoreboard ----
+  function renderScoreboard() {
+    const s = currentState;
+    const grid = $('scoreboard-grid');
+    grid.classList.toggle('swapped', s.endsSwapped);
+
+    // Sync top pills
+    $('mode-singles').classList.toggle('active', config.mode === 'singles');
+    $('mode-doubles').classList.toggle('active', config.mode === 'doubles');
+    document.querySelectorAll('.format-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.format === config.format);
+    });
+    $('setup-format').value = config.format;
+    $('setup-first-server').value = config.firstServer;
+    document.querySelectorAll('.doubles-field').forEach((el) => {
+      el.classList.toggle('hidden', config.mode !== 'doubles');
+    });
+
+    // Safe textContent for player names
+    $('team-name-A').textContent = getDisplayTeamName(config, 'A');
+    $('team-name-B').textContent = getDisplayTeamName(config, 'B');
+    $('score-A').textContent = String(s.scores.A);
+    $('score-B').textContent = String(s.scores.B);
+    $('games-A').textContent = String(s.gamesWon.A);
+    $('games-B').textContent = String(s.gamesWon.B);
+    $('current-game').textContent = String(s.gameNumber);
+    $('games-target').textContent = `of ${s.format.totalGames}`;
+    $('format-summary').textContent = s.format.fullLabel;
+
+    // Serve & point badges
+    $('card-A').classList.toggle('is-serving', !s.matchOver && s.serverSide === 'A');
+    $('card-B').classList.toggle('is-serving', !s.matchOver && s.serverSide === 'B');
+    $('serve-badge-A').classList.toggle('hidden', s.matchOver || s.serverSide !== 'A');
+    $('serve-badge-B').classList.toggle('hidden', s.matchOver || s.serverSide !== 'B');
+
+    const gpA = s.gamePoint.A;
+    const gpB = s.gamePoint.B;
+    $('point-badge-A').classList.toggle('hidden', !gpA);
+    $('point-badge-A').textContent = s.matchPoint.A ? 'MATCH POINT' : 'GAME POINT';
+    $('point-badge-B').classList.toggle('hidden', !gpB);
+    $('point-badge-B').textContent = s.matchPoint.B ? 'MATCH POINT' : 'GAME POINT';
+
+    $('court-side-A').textContent = s.scores.A % 2 === 0 ? 'Right (Even)' : 'Left (Odd)';
+    $('court-side-B').textContent = s.scores.B % 2 === 0 ? 'Right (Even)' : 'Left (Odd)';
+
+    // Mini court naming server and receiver
+    const boxes = ['mc-left-top', 'mc-left-bot', 'mc-right-top', 'mc-right-bot'];
+    boxes.forEach((id) => {
+      const el = $(id);
+      el.classList.remove('active-server', 'active-receiver');
+      el.textContent = '';
+    });
+    const isEven = s.serverCourt === 'right';
+    const serverOnLeft = (s.serverSide === 'A' && !s.endsSwapped) || (s.serverSide === 'B' && s.endsSwapped);
+    const sBox = serverOnLeft ? (isEven ? $('mc-left-bot') : $('mc-left-top')) : isEven ? $('mc-right-top') : $('mc-right-bot');
+    const rBox = serverOnLeft ? (isEven ? $('mc-right-top') : $('mc-right-bot')) : isEven ? $('mc-left-bot') : $('mc-left-top');
+    sBox.classList.add('active-server');
+    sBox.textContent = s.serverPlayerName;
+    rBox.classList.add('active-receiver');
+    rBox.textContent = s.receiverPlayerName;
+
+    $('serve-instruction').textContent = s.matchOver
+      ? 'Match complete.'
+      : `${s.serverPlayerName} (${s.serverCourt}) → ${s.receiverPlayerName}`;
+
+    // Completed games chips (safe DOM)
+    const cg = $('completed-games');
+    cg.textContent = '';
+    if (s.completedGames.length === 0) {
+      const span = document.createElement('span');
+      span.className = 'muted-text';
+      span.textContent = '—';
+      cg.appendChild(span);
+    } else {
+      s.completedGames.forEach((g) => {
+        const chip = document.createElement('span');
+        chip.className = 'set-chip';
+        chip.textContent = `G${g.game}: ${g.A}–${g.B}`;
+        cg.appendChild(chip);
+      });
+    }
+
+    // Status banner
+    const banner = $('status-banner');
+    const info = s.lastEventInfo;
+    if (info && (s.matchOver || info.kind === 'interval' || info.kind === 'game_win' || info.kind === 'let' || info.kind === 'card' || info.fault)) {
+      banner.classList.remove('hidden');
+      banner.classList.toggle('win', s.matchOver);
+      $('status-text').textContent = s.matchOver
+        ? `🏆 ${getDisplayTeamName(config, s.winner)} wins ${s.gamesWon.A}–${s.gamesWon.B}`
+        : info.text;
+      $('btn-share-result').classList.toggle('hidden', !s.matchOver);
+    } else {
+      banner.classList.add('hidden');
+      $('btn-share-result').classList.add('hidden');
+    }
+
+    // Doubles per-game server/receiver prompt
+    const dBanner = $('doubles-serve-banner');
+    if (s.needsGameServeChoice) {
+      dBanner.classList.remove('hidden');
+      const sSel = $('next-server-player');
+      const rSel = $('next-receiver-player');
+      const sSide = s.serverSide;
+      const rSide = s.receiverSide;
+      sSel.textContent = '';
+      rSel.textContent = '';
+      [0, 1].forEach((idx) => {
+        const o1 = document.createElement('option');
+        o1.value = String(idx);
+        o1.textContent = `Server: ${config.names[sSide][idx]}`;
+        sSel.appendChild(o1);
+        const o2 = document.createElement('option');
+        o2.value = String(idx);
+        o2.textContent = `Receiver: ${config.names[rSide][idx]}`;
+        rSel.appendChild(o2);
+      });
+    } else {
+      dBanner.classList.add('hidden');
+    }
+
+    // Buttons state
+    $('score-btn-A').disabled = s.matchOver;
+    $('score-btn-B').disabled = s.matchOver;
+    $('btn-undo').disabled = events.length === 0;
+    $('btn-redo').disabled = redoStack.length === 0;
+    $('btn-let').disabled = s.matchOver;
+    $('btn-fault').disabled = s.matchOver;
+    $('btn-sound-toggle').textContent = prefs.sound ? '🔊 On' : '🔇 Off';
+
+    // Rally Log (safe DOM)
+    const rl = $('rally-log');
+    rl.textContent = '';
+    if (s.currentRallies.length === 0) {
+      const m = document.createElement('span');
+      m.className = 'muted-text';
+      m.textContent = 'Tap a court pad to score.';
+      rl.appendChild(m);
+    } else {
+      s.currentRallies.slice(-24).forEach((r) => {
+        const chip = document.createElement('span');
+        if (r.type === 'CARD') {
+          chip.className = `rally-chip card-${r.card}`;
+          chip.textContent = `${r.card.toUpperCase()} ${r.side}`;
+        } else if (r.type === 'LET') {
+          chip.className = 'rally-chip let';
+          chip.textContent = `LET (${r.scoreA}–${r.scoreB})`;
+        } else {
+          chip.className = `rally-chip side-${r.side.toLowerCase()}`;
+          chip.textContent = `${r.side}: ${r.scoreA}–${r.scoreB}`;
+        }
+        rl.appendChild(chip);
+      });
+    }
+
+    renderInsights();
+  }
+
+  function renderInsights() {
+    const ins = currentState.insights;
+    const pctA = ins.pointsServed.A ? Math.round((ins.pointsWonOnServe.A / ins.pointsServed.A) * 100) : 0;
+    const pctB = ins.pointsServed.B ? Math.round((ins.pointsWonOnServe.B / ins.pointsServed.B) * 100) : 0;
+    $('stat-serve-a').textContent = `${pctA}%`;
+    $('stat-serve-b').textContent = `${pctB}%`;
+    $('stat-run').textContent = ins.longestRun.side ? `${ins.longestRun.side} ×${ins.longestRun.count}` : '—';
+    const liveDur = config.startedAt ? Math.round((Date.now() - config.startedAt) / 1000) : ins.durationSeconds;
+    const durText = fmtMMSS(currentState.matchOver ? ins.durationSeconds : liveDur);
+    $('stat-duration').textContent = durText;
+    $('match-timer').textContent = durText;
+
+    // Momentum SVG chart
+    const svg = $('momentum-svg');
+    const data = ins.momentum;
+    if (data.length === 0) {
+      svg.innerHTML = `<line x1="0" y1="36" x2="360" y2="36" stroke="currentColor" stroke-opacity="0.2" stroke-dasharray="4 4"/>`;
+      return;
+    }
+    const maxAbs = Math.max(4, ...data.map((v) => Math.abs(v)));
+    const pts = data.map((v, i) => {
+      const x = data.length === 1 ? 180 : (i / (data.length - 1)) * 350 + 5;
+      const y = 36 - (v / maxAbs) * 28;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    });
+    svg.innerHTML = `
+      <line x1="0" y1="36" x2="360" y2="36" stroke="currentColor" stroke-opacity="0.25" stroke-dasharray="4 4"/>
+      <polyline fill="none" stroke="var(--court)" stroke-width="2.5" stroke-linejoin="round" points="${pts.join(' ')}"/>`;
+
+    // Live Coach Insights
+    const tipsEl = $('coach-tips');
+    tipsEl.textContent = '';
+    generateCoachingInsights(currentState).forEach((tip) => {
+      const li = document.createElement('li');
+      li.textContent = tip;
+      tipsEl.appendChild(li);
+    });
+  }
+
+  // ---- Share Result as PNG Image ----
+  async function shareResultImage() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 720;
+    canvas.height = 420;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#1b6b4d';
+    ctx.fillRect(0, 0, 720, 420);
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(24, 24, 672, 372);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 28px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText('ShuttleScore Match Result', 48, 76);
+    ctx.font = 'bold 34px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText(`${getDisplayTeamName(config, 'A')}  ${currentState.gamesWon.A} – ${currentState.gamesWon.B}  ${getDisplayTeamName(config, 'B')}`, 48, 165);
+    ctx.font = '24px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillStyle = '#fde68a';
+    ctx.fillText(`Winner: ${getDisplayTeamName(config, currentState.winner)}`, 48, 220);
+    ctx.fillStyle = '#e6f2ec';
+    const sets = currentState.completedGames.map((g) => `G${g.game}: ${g.A}–${g.B}`).join('   ');
+    ctx.fillText(sets, 48, 285);
+    ctx.font = '18px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillText(`${currentState.format.fullLabel}  ·  ${fmtMMSS(currentState.insights.durationSeconds)}`, 48, 345);
+
+    canvas.toBlob(async (blob) => {
+      if (!blob) return;
+      const file = new File([blob], 'shuttlescore-result.png', { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file], title: 'ShuttleScore Match Result' });
+          return;
+        } catch {
+          // Fall through to download
+        }
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'shuttlescore-result.png';
+      a.click();
+      URL.revokeObjectURL(url);
+    }, 'image/png');
+  }
+
+  // ---- Rules Guide ----
+  function renderRuleCategories() {
+    const el = $('rules-category-pills');
+    el.textContent = '';
+    RULE_CATEGORIES.forEach((cat) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `cat-pill ${cat === activeRuleCat ? 'active' : ''}`;
+      btn.textContent = cat;
+      btn.addEventListener('click', () => {
+        activeRuleCat = cat;
+        renderRuleCategories();
+        renderRules();
+      });
+      el.appendChild(btn);
+    });
+  }
+
+  function renderRules() {
+    const q = $('rules-search').value.trim().toLowerCase();
+    const container = $('rules-container');
+    container.textContent = '';
+    const filtered = RULES_DATA.filter((r) => {
+      if (activeRuleCat !== 'All' && r.category !== activeRuleCat) return false;
+      if (!q) return true;
+      return `${r.category} ${r.title} ${r.is2027 ? '2027' : ''} ${r.items.join(' ')}`.toLowerCase().includes(q);
+    });
+    if (filtered.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'muted-text';
+      empty.textContent = 'No rules match that search.';
+      container.appendChild(empty);
+      return;
+    }
+    filtered.forEach((r) => {
+      const card = document.createElement('article');
+      card.className = 'rule-card';
+
+      const hdr = document.createElement('div');
+      hdr.className = 'rule-card-header';
+      const cat = document.createElement('span');
+      cat.className = 'rule-card-cat';
+      cat.textContent = r.category;
+      hdr.appendChild(cat);
+
+      if (r.is2027) {
+        const b = document.createElement('span');
+        b.className = 'badge-2027';
+        b.textContent = 'New 4 Jan 2027';
+        cat.appendChild(b);
+      }
+
+      if (r.demoId) {
+        const demoBtn = document.createElement('button');
+        demoBtn.type = 'button';
+        demoBtn.className = 'watch-demo-btn';
+        demoBtn.textContent = '▶ Watch demo';
+        demoBtn.addEventListener('click', () => {
+          theaterMode = 'watch';
+          const idx = DEMO_CLIPS.findIndex((c) => c.id === r.demoId);
+          if (idx >= 0) selectClip(idx, 'legal', true);
+          $('video-theater').scrollIntoView({ behavior: 'smooth' });
+        });
+        hdr.appendChild(demoBtn);
+      }
+
+      const h3 = document.createElement('h3');
+      h3.textContent = r.title;
+      const ul = document.createElement('ul');
+      r.items.forEach((txt) => {
+        const li = document.createElement('li');
+        li.textContent = txt;
+        ul.appendChild(li);
+      });
+      card.append(hdr, h3, ul);
+      container.appendChild(card);
+    });
+  }
+
+  // ---- Video Theater & Spot the Fault ----
+  function renderPlaylist() {
+    const el = $('video-playlist-items');
+    el.textContent = '';
+    DEMO_CLIPS.forEach((clip, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `playlist-item ${idx === clipIndex ? 'active' : ''}`;
+      const t = document.createElement('span');
+      t.className = 'playlist-item-title';
+      t.textContent = clip.title;
+      const s = document.createElement('span');
+      s.className = 'playlist-item-sub';
+      s.textContent = `${clip.category} · ${clip.duration}s`;
+      btn.append(t, s);
+      btn.addEventListener('click', () => selectClip(idx, clipVariant, true));
+      el.appendChild(btn);
+    });
+  }
+
+  function updateTheaterFrame() {
+    const clip = DEMO_CLIPS[clipIndex];
+    const hideVerdict = theaterMode === 'quiz' && !quizAnswered;
+    const canvas = $('demo-stage-3d');
+    const { caption } = render3DScene(canvas, clip, clipVariant, vidProgress, activeCam, { hideVerdict });
+    $('video-caption-bar').textContent = caption;
+    $('vid-scrubber').value = String(Math.round(vidProgress * 100));
+    $('vid-time').textContent = `${(vidProgress * clip.duration).toFixed(1)}s`;
+    $('vid-play-btn').textContent = vidPlaying ? '❚❚ Pause' : '▶ Play';
+
+    document.querySelectorAll('.cam-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.cam === activeCamPreset);
+    });
+
+    const vData = clip.variants[clipVariant];
+    const badge = $('video-verdict-badge');
+    if (hideVerdict) {
+      badge.textContent = 'QUIZ ?';
+      badge.className = 'verdict-badge let';
+      $('video-explanation').textContent = '';
+    } else {
+      badge.textContent = vData.verdict;
+      badge.className = `verdict-badge ${vData.verdict.toLowerCase()}`;
+      $('video-explanation').textContent = vData.explanation;
+    }
+    $('vid-compare-btn').textContent = clipVariant === 'legal' ? 'Compare Fault/Let' : 'Compare Legal';
+    $('vid-compare-btn').classList.toggle('hidden', theaterMode === 'quiz');
+    $('quiz-box').classList.toggle('hidden', theaterMode !== 'quiz');
+    $('demo-mode-watch').classList.toggle('active', theaterMode === 'watch');
+    $('demo-mode-quiz').classList.toggle('active', theaterMode === 'quiz');
+  }
+
+  function selectClip(idx, variant = 'legal', autoPlay = false) {
+    clipIndex = idx;
+    clipVariant = variant;
+    vidProgress = 0;
+    vidLastTs = null;
+    const presetKey = DEMO_CLIPS[idx].defaultCam || 'broadcast';
+    activeCamPreset = presetKey;
+    activeCam = { ...CAMERA_PRESETS[presetKey] };
+    renderPlaylist();
+    updateTheaterFrame();
+    if (autoPlay) startVid();
+    else pauseVid();
+  }
+
+  function startQuizRound() {
+    theaterMode = 'quiz';
+    quizAnswered = false;
+    $('quiz-feedback').textContent = '';
+    $('btn-next-quiz').classList.add('hidden');
+    // Adaptive weighting: prioritize clips missed before
+    const pool = [];
+    DEMO_CLIPS.forEach((clip, i) => {
+      const weight = 1 + Math.min(4, Number(quizMisses[clip.id] || 0));
+      for (let w = 0; w < weight; w += 1) pool.push(i);
+    });
+    const idx = pool[Math.floor(Math.random() * pool.length)];
+    const variant = Math.random() < 0.5 ? 'legal' : 'fault';
+    quizAnswer = DEMO_CLIPS[idx].variants[variant].verdict;
+    selectClip(idx, variant, true);
+  }
+
+  function vidTick(ts) {
+    if (!vidPlaying) return;
+    if (vidLastTs === null) vidLastTs = ts;
+    const dt = (ts - vidLastTs) / 1000;
+    vidLastTs = ts;
+    const clip = DEMO_CLIPS[clipIndex];
+    const speed = Number($('vid-speed').value) || 1;
+    vidProgress += (dt * speed) / clip.duration;
+    if (vidProgress >= 1) {
+      vidProgress = 1;
+      vidPlaying = false;
+    }
+    updateTheaterFrame();
+    if (vidPlaying) vidRaf = requestAnimationFrame(vidTick);
+  }
+
+  function startVid() {
+    if (vidProgress >= 1) vidProgress = 0;
+    vidPlaying = true;
+    vidLastTs = null;
+    if (vidRaf) cancelAnimationFrame(vidRaf);
+    vidRaf = requestAnimationFrame(vidTick);
+    updateTheaterFrame();
+  }
+
+  function pauseVid() {
+    vidPlaying = false;
+    if (vidRaf) cancelAnimationFrame(vidRaf);
+    vidRaf = null;
+    updateTheaterFrame();
+  }
+
+  // ---- History ----
+  function renderHistory() {
+    $('history-count').textContent = String(history.length);
+    const q = $('history-search').value.trim().toLowerCase();
+    const list = $('history-list');
+    list.textContent = '';
+    const filtered = history.filter((h) => {
+      if (!q) return true;
+      return `${h.nameA} ${h.nameB} ${h.format} ${h.mode}`.toLowerCase().includes(q);
+    });
+    if (filtered.length === 0) {
+      const p = document.createElement('p');
+      p.className = 'muted-text';
+      p.textContent = history.length === 0 ? 'No saved matches yet.' : 'No matches found for that search.';
+      list.appendChild(p);
+      return;
+    }
+    filtered.forEach((h) => {
+      const row = document.createElement('div');
+      row.className = 'history-item';
+
+      const info = document.createElement('div');
+      const title = document.createElement('strong');
+      title.textContent = `${h.nameA} vs ${h.nameB}`;
+      const meta = document.createElement('div');
+      meta.className = 'muted-text';
+      const wName = h.winner === 'A' ? h.nameA : h.nameB;
+      meta.textContent = `Winner: ${wName} (${h.gamesWonA}–${h.gamesWonB}) · ${h.mode} · ${h.format} · ${fmtMMSS(h.durationSeconds || 0)} · ${h.date}`;
+      info.append(title, meta);
+
+      const right = document.createElement('div');
+      const chip = document.createElement('span');
+      chip.className = 'set-chip';
+      chip.textContent = h.completedGames.map((g) => `${g.A}–${g.B}`).join(', ');
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'btn btn-sm btn-danger-outline';
+      del.textContent = 'Delete';
+      del.addEventListener('click', () => {
+        history = history.filter((item) => item.id !== h.id);
+        saveHistory(history);
+        renderHistory();
+      });
+      right.append(chip, del);
+      row.append(info, right);
+      list.appendChild(row);
+    });
+  }
+
+  // ---- Tournament ----
+  function switchTab(tabName) {
+    document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tabName));
+    document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${tabName}`));
+  }
+
+  function formatTeam(team) {
+    return team.join(' + ');
+  }
+
+  function openTournamentMatch(match) {
+    if (!tournament) return;
+    config = normalizeConfig({
+      mode: tournament.mode,
+      format: tournament.format,
+      firstServer: 'A',
+      firstServerPlayer: 0,
+      firstReceiverPlayer: 0,
+      names: {
+        A: [match.teamA[0] || 'Player A1', match.teamA[1] || 'Player A2'],
+        B: [match.teamB[0] || 'Player B1', match.teamB[1] || 'Player B2'],
+      },
+      startedAt: null,
+    });
+    events = [];
+    redoStack = [];
+    historySavedId = null;
+    activeTournamentMatchId = match.id;
+    stopIntervalCountdown();
+    currentState = replayMatch(config, events);
+    persistLive();
+
+    $('name-A1').value = config.names.A[0];
+    $('name-A2').value = config.names.A[1];
+    $('name-B1').value = config.names.B[0];
+    $('name-B2').value = config.names.B[1];
+    renderScoreboard();
+    switchTab('scorer');
+  }
+
+  function openEditResultModal(match) {
+    editingTournamentMatchId = match.id;
+    const tA = formatTeam(match.teamA);
+    const tB = formatTeam(match.teamB);
+    $('t-edit-teams').textContent = `${tA} vs ${tB}`;
+    $('t-edit-label-a').textContent = `${tA} Points`;
+    $('t-edit-label-b').textContent = `${tB} Points`;
+    const g0 = match.result?.games?.[0];
+    $('t-edit-score-a').value = String(g0 ? g0.A : 15);
+    $('t-edit-score-b').value = String(g0 ? g0.B : 10);
+    $('t-edit-modal').classList.remove('hidden');
+  }
+
+  function renderTournament() {
+    const activeView = $('t-active-view');
+    const resetBtn = $('btn-t-reset');
+    const winnerBanner = $('t-winner-banner');
+
+    if (!tournament) {
+      activeView.classList.add('hidden');
+      resetBtn.classList.add('hidden');
+      winnerBanner.classList.add('hidden');
+      return;
+    }
+
+    activeView.classList.remove('hidden');
+    resetBtn.classList.remove('hidden');
+    $('t-names-input').value = tournament.players.join('\n');
+    $('t-mode').value = tournament.mode;
+    $('t-format').value = tournament.format;
+
+    const doneCount = tournament.matches.filter((m) => m.status === 'completed').length;
+    const totalCount = tournament.matches.length;
+    $('t-progress-label').textContent = `${doneCount} / ${totalCount} completed`;
+    $('t-tie-note').textContent =
+      tournament.mode === 'singles' ? 'Wins → H2H (2-way) → GD → PD' : 'Individual: Wins → GD → PD';
+
+    const standings = computeStandings(tournament.players, tournament.mode, tournament.matches);
+    const nextPending = tournament.matches.find((m) => m.status === 'pending') || null;
+
+    // Winner banner
+    if (doneCount === totalCount && totalCount > 0 && standings.length > 0) {
+      winnerBanner.classList.remove('hidden');
+      winnerBanner.textContent = `🏆 Tournament Champion: ${standings[0].name} (${standings[0].won}W–${standings[0].lost}L, PD ${standings[0].pointDiff >= 0 ? '+' : ''}${standings[0].pointDiff})`;
+    } else {
+      winnerBanner.classList.add('hidden');
+    }
+
+    // Schedule list (safe textContent)
+    const listEl = $('t-schedule-list');
+    listEl.textContent = '';
+    tournament.matches.forEach((m, idx) => {
+      const card = document.createElement('div');
+      const isNext = nextPending && m.id === nextPending.id;
+      card.className = `t-match-card ${isNext ? 'next-match' : ''} ${m.status === 'completed' ? 'completed' : ''}`;
+
+      const main = document.createElement('div');
+      main.className = 't-match-main';
+
+      const teams = document.createElement('div');
+      teams.className = 't-match-teams';
+      if (isNext) {
+        const badge = document.createElement('span');
+        badge.className = 't-next-badge';
+        badge.textContent = 'Next';
+        teams.appendChild(badge);
+      }
+      const txt = document.createTextNode(`#${idx + 1}: ${formatTeam(m.teamA)} vs ${formatTeam(m.teamB)}`);
+      teams.appendChild(txt);
+      main.appendChild(teams);
+
+      const meta = document.createElement('div');
+      meta.className = 'muted-text';
+      if (m.status === 'completed' && m.result) {
+        const scoresStr = m.result.games.map((g) => `${g.A}–${g.B}`).join(', ');
+        const wTeam = m.result.winner === 'A' ? formatTeam(m.teamA) : formatTeam(m.teamB);
+        meta.textContent = `Winner: ${wTeam} (${scoresStr})`;
+      } else {
+        meta.textContent = 'Pending';
+      }
+      if (m.resting && m.resting.length > 0 && tournament.mode === 'doubles') {
+        const rest = document.createElement('span');
+        rest.className = 't-rest-pill';
+        rest.textContent = `Rest: ${m.resting.join(', ')}`;
+        meta.appendChild(rest);
+      }
+      main.appendChild(meta);
+
+      const actions = document.createElement('div');
+      actions.className = 't-btn-row';
+      if (m.status === 'pending') {
+        const playBtn = document.createElement('button');
+        playBtn.type = 'button';
+        playBtn.className = `btn btn-sm ${isNext ? 'btn-primary' : 'btn-ghost'}`;
+        playBtn.textContent = 'Play';
+        playBtn.addEventListener('click', () => openTournamentMatch(m));
+        actions.appendChild(playBtn);
+      } else {
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'btn btn-sm btn-ghost';
+        editBtn.textContent = 'Edit';
+        editBtn.addEventListener('click', () => openEditResultModal(m));
+        actions.appendChild(editBtn);
+      }
+
+      card.append(main, actions);
+      listEl.appendChild(card);
+    });
+
+    // Standings table (safe textContent) with Elo rating
+    const eloMap = computeEloRatings(history);
+    const tbody = $('t-standings-body');
+    tbody.textContent = '';
+    standings.forEach((r) => {
+      const tr = document.createElement('tr');
+      const elo = eloMap.get(r.name.toLowerCase())?.rating ?? 1200;
+      const cells = [
+        String(r.rank),
+        r.name,
+        String(elo),
+        String(r.played),
+        String(r.won),
+        String(r.lost),
+        `${r.gameDiff >= 0 ? '+' : ''}${r.gameDiff}`,
+        `${r.pointDiff >= 0 ? '+' : ''}${r.pointDiff}`,
+      ];
+      cells.forEach((val, colIdx) => {
+        const td = document.createElement('td');
+        if (colIdx === 1) {
+          const pBtn = document.createElement('button');
+          pBtn.type = 'button';
+          pBtn.className = 'player-link-btn';
+          pBtn.textContent = val;
+          pBtn.addEventListener('click', () => openPlayerModal(val));
+          td.appendChild(pBtn);
+        } else {
+          td.textContent = val;
+        }
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+  }
+
+  function openPlayerModal(playerName) {
+    const st = computePlayerStats(playerName, history);
+    $('pm-title').textContent = st.name;
+    $('pm-elo').textContent = String(st.elo);
+    $('pm-wl').textContent = `${st.wins}–${st.losses}`;
+    $('pm-pct').textContent = `${st.winPct}%`;
+    $('pm-played').textContent = String(st.played);
+    const h2hEl = $('pm-h2h');
+    h2hEl.textContent = '';
+    if (st.headToHead.length === 0) {
+      const p = document.createElement('p');
+      p.className = 'muted-text';
+      p.textContent = 'No saved matches yet for this player.';
+      h2hEl.appendChild(p);
+    } else {
+      st.headToHead.forEach((opp) => {
+        const row = document.createElement('div');
+        row.className = 'history-item';
+        const name = document.createElement('strong');
+        name.textContent = `vs ${opp.name}`;
+        const rec = document.createElement('span');
+        rec.className = 'set-chip';
+        rec.textContent = `${opp.won}W – ${opp.lost}L`;
+        row.append(name, rec);
+        h2hEl.appendChild(row);
+      });
+    }
+    $('player-modal').classList.remove('hidden');
+  }
+
+  function renderRosterOptions() {
+    const sel = $('t-roster-select');
+    sel.textContent = '';
+    const blank = document.createElement('option');
+    blank.value = '';
+    blank.textContent = 'Load saved roster…';
+    sel.appendChild(blank);
+    Object.keys(savedRosters).sort().forEach((name) => {
+      const opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = `${name} (${savedRosters[name].length})`;
+      sel.appendChild(opt);
+    });
+  }
+
+  function createOrShuffleTournament(shuffle, useElo = false) {
+    const mode = $('t-mode').value === 'doubles' ? 'doubles' : 'singles';
+    const format = $('t-format').value;
+    const errEl = $('t-error');
+    const validated = parseAndValidateNames($('t-names-input').value, mode);
+    if (!validated.ok) {
+      errEl.textContent = validated.error;
+      errEl.classList.remove('hidden');
+      return;
+    }
+    errEl.classList.add('hidden');
+    if (tournament && tournament.matches.some((m) => m.status === 'completed')) {
+      if (!window.confirm('Generating a new schedule will clear completed tournament results. Continue?')) return;
+    }
+    const orderedPlayers = useElo ? sortPlayersByElo(validated.players, history) : validated.players;
+    tournament = {
+      players: orderedPlayers,
+      mode,
+      format,
+      matches: generateSchedule(orderedPlayers, mode, { shuffle: shuffle && !useElo }),
+      createdAt: Date.now(),
+    };
+    saveTournament(tournament);
+    renderTournament();
+  }
+
+  // ---- Wire Events ----
+  function initEvents() {
+    // Tabs
+    document.querySelectorAll('.nav-btn').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    // Scoring pads & actions
+    $('score-btn-A').addEventListener('click', () => scorePoint('A'));
+    $('score-btn-B').addEventListener('click', () => scorePoint('B'));
+    document.querySelectorAll('.btn-sub-point').forEach((b) => {
+      b.addEventListener('click', () => removeLastPoint(b.dataset.sub));
+    });
+    $('btn-undo').addEventListener('click', undo);
+    $('btn-redo').addEventListener('click', redo);
+    $('btn-let').addEventListener('click', () => commitEvent({ type: 'LET' }));
+    $('btn-fault').addEventListener('click', () => {
+      if (!currentState.matchOver) scorePoint(currentState.receiverSide, true);
+    });
+    $('btn-swap-ends').addEventListener('click', () => commitEvent({ type: 'SWAP_ENDS' }));
+    $('btn-new-match').addEventListener('click', () => newMatch(false));
+    $('btn-skip-interval').addEventListener('click', stopIntervalCountdown);
+    $('btn-share-result').addEventListener('click', shareResultImage);
+
+    $('btn-confirm-game-serve').addEventListener('click', () => {
+      commitEvent({
+        type: 'SET_GAME_SERVE',
+        game: currentState.gameNumber,
+        serverSide: currentState.serverSide,
+        serverPlayer: Number($('next-server-player').value),
+        receiverPlayer: Number($('next-receiver-player').value),
+      });
+    });
+
+    // Quick mode/format pills
+    $('mode-singles').addEventListener('click', () => {
+      config.mode = 'singles';
+      currentState = replayMatch(config, events);
+      persistLive();
+      renderScoreboard();
+    });
+    $('mode-doubles').addEventListener('click', () => {
+      config.mode = 'doubles';
+      currentState = replayMatch(config, events);
+      persistLive();
+      renderScoreboard();
+    });
+    document.querySelectorAll('.format-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (events.length > 0 && !currentState.matchOver) {
+          if (!window.confirm('Changing format will start a new match. Continue?')) return;
+        }
+        config.format = btn.dataset.format;
+        newMatch(true);
+      });
+    });
+
+    // Theme, Umpire Mode, Sound
+    $('btn-theme-toggle').addEventListener('click', () => {
+      prefs.theme = prefs.theme === 'night' ? 'sunlit' : 'night';
+      savePrefs(prefs);
+      applyTheme();
+    });
+    $('btn-sound-toggle').addEventListener('click', () => {
+      prefs.sound = !prefs.sound;
+      savePrefs(prefs);
+      renderScoreboard();
+    });
+    $('btn-umpire-mode').addEventListener('click', () => {
+      document.body.classList.add('umpire-mode');
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    });
+    $('btn-exit-umpire').addEventListener('click', () => {
+      document.body.classList.remove('umpire-mode');
+      if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    });
+
+    // Setup Modal
+    $('btn-open-setup').addEventListener('click', () => $('setup-modal').classList.remove('hidden'));
+    $('btn-close-setup').addEventListener('click', () => $('setup-modal').classList.add('hidden'));
+    $('setup-modal').addEventListener('click', (e) => {
+      if (e.target === $('setup-modal')) $('setup-modal').classList.add('hidden');
+    });
+    $('setup-format').addEventListener('change', (e) => {
+      config.format = e.target.value;
+      newMatch(true);
+    });
+    $('setup-first-server').addEventListener('change', (e) => {
+      config.firstServer = e.target.value;
+      currentState = replayMatch(config, events);
+      persistLive();
+      renderScoreboard();
+    });
+    ['name-A1', 'name-A2', 'name-B1', 'name-B2'].forEach((id) => {
+      $(id).addEventListener('input', () => {
+        config = normalizeConfig({
+          ...config,
+          names: {
+            A: [$('name-A1').value, $('name-A2').value],
+            B: [$('name-B1').value, $('name-B2').value],
+          },
+        });
+        currentState = replayMatch(config, events);
+        persistLive();
+        renderScoreboard();
+      });
+    });
+    $('pref-voice').addEventListener('change', (e) => {
+      prefs.voice = e.target.checked;
+      savePrefs(prefs);
+    });
+    $('pref-vibrate').addEventListener('change', (e) => {
+      prefs.vibrate = e.target.checked;
+      savePrefs(prefs);
+    });
+    $('pref-wakelock').addEventListener('change', async (e) => {
+      prefs.wakeLock = e.target.checked;
+      savePrefs(prefs);
+      await setWakeLock(prefs.wakeLock);
+    });
+
+    // Rules & Video Theater
+    $('rules-search').addEventListener('input', renderRules);
+    $('court-view-singles').addEventListener('click', () => {
+      $('court-view-singles').classList.add('active');
+      $('court-view-doubles').classList.remove('active');
+      $('singles-highlight').setAttribute('opacity', '1');
+      $('doubles-highlight').setAttribute('opacity', '0');
+      $('court-caption').textContent = 'Singles: inner side lines (5.18 m wide) and full length (13.4 m).';
+    });
+    $('court-view-doubles').addEventListener('click', () => {
+      $('court-view-doubles').classList.add('active');
+      $('court-view-singles').classList.remove('active');
+      $('singles-highlight').setAttribute('opacity', '0');
+      $('doubles-highlight').setAttribute('opacity', '1');
+      $('court-caption').textContent = 'Doubles: outer side lines (6.10 m). Back 0.76 m strip applies ONLY to the serve.';
+    });
+
+    $('demo-mode-watch').addEventListener('click', () => {
+      theaterMode = 'watch';
+      updateTheaterFrame();
+    });
+    $('demo-mode-quiz').addEventListener('click', startQuizRound);
+    $('vid-play-btn').addEventListener('click', () => (vidPlaying ? pauseVid() : startVid()));
+    $('vid-restart-btn').addEventListener('click', () => {
+      vidProgress = 0;
+      startVid();
+    });
+    $('vid-compare-btn').addEventListener('click', () => {
+      selectClip(clipIndex, clipVariant === 'legal' ? 'fault' : 'legal', true);
+    });
+    $('vid-scrubber').addEventListener('input', (e) => {
+      pauseVid();
+      vidProgress = Number(e.target.value) / 100;
+      updateTheaterFrame();
+    });
+
+    // 3D Camera presets & drag-to-orbit
+    document.querySelectorAll('.cam-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.cam;
+        if (!CAMERA_PRESETS[key]) return;
+        activeCamPreset = key;
+        activeCam = { ...CAMERA_PRESETS[key] };
+        updateTheaterFrame();
+      });
+    });
+
+    const stageCanvas = $('demo-stage-3d');
+    stageCanvas.addEventListener('pointerdown', (e) => {
+      dragOrbit = { x: e.clientX, y: e.clientY, yaw: activeCam.yaw, pitch: activeCam.pitch };
+      stageCanvas.setPointerCapture?.(e.pointerId);
+    });
+    stageCanvas.addEventListener('pointermove', (e) => {
+      if (!dragOrbit) return;
+      activeCamPreset = '';
+      activeCam.yaw = dragOrbit.yaw - (e.clientX - dragOrbit.x) * 0.008;
+      activeCam.pitch = Math.max(0.08, Math.min(1.45, dragOrbit.pitch + (e.clientY - dragOrbit.y) * 0.007));
+      updateTheaterFrame();
+    });
+    ['pointerup', 'pointercancel'].forEach((ev) => {
+      stageCanvas.addEventListener(ev, () => { dragOrbit = null; });
+    });
+    window.addEventListener('resize', () => updateTheaterFrame());
+    document.querySelectorAll('.quiz-guess').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (quizAnswered) return;
+        quizAnswered = true;
+        quizTotal += 1;
+        const guess = btn.dataset.guess;
+        const correct = guess === quizAnswer;
+        if (correct) quizScore += 1;
+        else {
+          const cid = DEMO_CLIPS[clipIndex].id;
+          quizMisses[cid] = (quizMisses[cid] || 0) + 1;
+          saveQuizMisses(quizMisses);
+        }
+        $('quiz-score').textContent = `Score: ${quizScore} / ${quizTotal}`;
+        $('quiz-feedback').textContent = `${correct ? '✓ Correct!' : `✕ Not quite — it is ${quizAnswer}.`} ${DEMO_CLIPS[clipIndex].variants[clipVariant].explanation}`;
+        $('btn-next-quiz').classList.remove('hidden');
+        updateTheaterFrame();
+      });
+    });
+    $('btn-next-quiz').addEventListener('click', startQuizRound);
+
+    // History
+    $('history-search').addEventListener('input', renderHistory);
+    $('btn-clear-history').addEventListener('click', () => {
+      if (history.length === 0) return;
+      if (!window.confirm('Delete ALL saved match history?')) return;
+      history = [];
+      saveHistory(history);
+      renderHistory();
+    });
+    $('btn-export-history').addEventListener('click', () => {
+      const blob = new Blob([exportHistoryJSON(history)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'shuttlescore-history.json';
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+    $('import-history-file').addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const text = await file.text();
+      const result = parseImportedHistory(text);
+      if (!result.ok) {
+        $('history-status').textContent = `Import error: ${result.error}`;
+      } else {
+        const existingIds = new Set(history.map((h) => String(h.id)));
+        const added = result.matches.filter((m) => !existingIds.has(String(m.id)));
+        history = [...added, ...history];
+        saveHistory(history);
+        renderHistory();
+        $('history-status').textContent = `Imported ${added.length} match(es)${result.skipped ? `, skipped ${result.skipped} invalid` : ''}.`;
+      }
+      e.target.value = '';
+    });
+
+    // Keyboard shortcuts
+    document.addEventListener('keydown', (e) => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+      const k = e.key.toLowerCase();
+      if (k === 'a' || k === '1') scorePoint('A');
+      else if (k === 'l' || k === '2') scorePoint('B');
+      else if (k === 'z') undo();
+      else if (k === 'y') redo();
+      else if (k === 'f') {
+        if (!currentState.matchOver) scorePoint(currentState.receiverSide, true);
+      } else if (k === 'r') newMatch(false);
+    });
+
+    // Tournament controls
+    $('btn-t-generate').addEventListener('click', () => createOrShuffleTournament(false, false));
+    $('btn-t-elo').addEventListener('click', () => createOrShuffleTournament(false, true));
+    $('btn-t-shuffle').addEventListener('click', () => createOrShuffleTournament(true, false));
+
+    // Saved Club Rosters
+    $('btn-t-save-roster').addEventListener('click', () => {
+      const validated = parseAndValidateNames($('t-names-input').value, $('t-mode').value);
+      if (!validated.ok) {
+        $('t-error').textContent = validated.error;
+        $('t-error').classList.remove('hidden');
+        return;
+      }
+      const rosterName = window.prompt('Roster name (e.g. Friday Club):');
+      if (!rosterName || !rosterName.trim()) return;
+      savedRosters[rosterName.trim()] = validated.players;
+      saveRosters(savedRosters);
+      renderRosterOptions();
+    });
+    $('t-roster-select').addEventListener('change', (e) => {
+      const r = savedRosters[e.target.value];
+      if (r) $('t-names-input').value = r.join('\n');
+    });
+
+    // Misconduct cards
+    document.querySelectorAll('.card-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (currentState.matchOver) return;
+        commitEvent({ type: 'CARD', side: btn.dataset.side, card: btn.dataset.card });
+        $('setup-modal').classList.add('hidden');
+      });
+    });
+
+    // Player Profile modal close
+    $('btn-close-pm').addEventListener('click', () => $('player-modal').classList.add('hidden'));
+    $('player-modal').addEventListener('click', (e) => {
+      if (e.target === $('player-modal')) $('player-modal').classList.add('hidden');
+    });
+
+    // Hands-free Voice Scoring (Web Speech API)
+    function setVoiceUI(active, msg = '') {
+      voiceListening = active;
+      const btn = $('btn-voice-score');
+      const statusEl = $('voice-status');
+      btn.classList.toggle('btn-voice-active', active);
+      btn.textContent = active ? '⏹ Listening' : '🎤 Voice';
+      if (msg) {
+        statusEl.textContent = msg;
+        statusEl.classList.remove('hidden');
+      } else if (!active) {
+        statusEl.classList.add('hidden');
+      }
+    }
+
+    $('btn-voice-score').addEventListener('click', () => {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        setVoiceUI(false, 'Voice scoring is not supported in this browser (try Chrome or Safari).');
+        return;
+      }
+      if (voiceListening && speechRec) {
+        speechRec.stop();
+        setVoiceUI(false, '');
+        return;
+      }
+      speechRec = new SR();
+      speechRec.lang = 'en-US';
+      speechRec.continuous = true;
+      speechRec.interimResults = false;
+      speechRec.onresult = (event) => {
+        const last = event.results[event.results.length - 1];
+        const transcript = last?.[0]?.transcript || '';
+        const parsed = parseVoiceCommand(transcript, config.names.A[0], config.names.B[0]);
+        if (!parsed) {
+          setVoiceUI(true, `Heard "${transcript.trim()}" — say "Point A", "Point B", "Undo", "Let", or "Fault".`);
+          return;
+        }
+        if (parsed.cmd === 'POINT_A') scorePoint('A');
+        else if (parsed.cmd === 'POINT_B') scorePoint('B');
+        else if (parsed.cmd === 'UNDO') undo();
+        else if (parsed.cmd === 'REDO') redo();
+        else if (parsed.cmd === 'LET') commitEvent({ type: 'LET' });
+        else if (parsed.cmd === 'FAULT' && !currentState.matchOver) scorePoint(currentState.receiverSide, true);
+        else if (parsed.cmd === 'SWAP') commitEvent({ type: 'SWAP_ENDS' });
+        setVoiceUI(true, `Executed: ${parsed.cmd} ("${transcript.trim()}")`);
+      };
+      speechRec.onerror = () => setVoiceUI(false, 'Microphone permission denied or voice unavailable.');
+      speechRec.onend = () => {
+        if (voiceListening) {
+          try { speechRec.start(); } catch { setVoiceUI(false, ''); }
+        }
+      };
+      try {
+        speechRec.start();
+        setVoiceUI(true, 'Listening — say "Point A", "Point B", "Undo", "Let", "Fault", or player name.');
+      } catch {
+        setVoiceUI(false, 'Could not start microphone.');
+      }
+    });
+    $('btn-t-reset').addEventListener('click', () => {
+      if (!window.confirm('Clear the current tournament and schedule?')) return;
+      tournament = null;
+      activeTournamentMatchId = null;
+      clearTournament();
+      persistLive();
+      renderTournament();
+    });
+    $('btn-t-edit-cancel').addEventListener('click', () => {
+      editingTournamentMatchId = null;
+      $('t-edit-modal').classList.add('hidden');
+    });
+    $('btn-t-edit-save').addEventListener('click', () => {
+      if (!tournament || !editingTournamentMatchId) return;
+      const m = tournament.matches.find((item) => item.id === editingTournamentMatchId);
+      if (!m) return;
+      const sA = Math.max(0, Number($('t-edit-score-a').value) || 0);
+      const sB = Math.max(0, Number($('t-edit-score-b').value) || 0);
+      if (sA === sB) {
+        window.alert('Scores cannot be tied — enter a winner.');
+        return;
+      }
+      const winner = sA > sB ? 'A' : 'B';
+      m.status = 'completed';
+      m.result = { winner, games: [{ A: sA, B: sB, winner }] };
+      saveTournament(tournament);
+      editingTournamentMatchId = null;
+      $('t-edit-modal').classList.add('hidden');
+      renderTournament();
+    });
+    $('btn-t-edit-clear').addEventListener('click', () => {
+      if (!tournament || !editingTournamentMatchId) return;
+      const m = tournament.matches.find((item) => item.id === editingTournamentMatchId);
+      if (!m) return;
+      m.status = 'pending';
+      m.result = null;
+      saveTournament(tournament);
+      editingTournamentMatchId = null;
+      $('t-edit-modal').classList.add('hidden');
+      renderTournament();
+    });
+
+    // Service worker update button
+    $('btn-sw-update').addEventListener('click', () => {
+      if (waitingWorker) waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+    });
+  }
+
+  function registerSW() {
+    if (!('serviceWorker' in navigator)) return;
+    navigator.serviceWorker
+      .register('./sw.js', { scope: './' })
+      .then((reg) => {
+        if (reg.waiting) {
+          waitingWorker = reg.waiting;
+          $('update-banner').classList.remove('hidden');
+        }
+        reg.addEventListener('updatefound', () => {
+          const nw = reg.installing;
+          if (!nw) return;
+          nw.addEventListener('statechange', () => {
+            if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+              waitingWorker = nw;
+              $('update-banner').classList.remove('hidden');
+            }
+          });
+        });
+      })
+      .catch(() => {});
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      // Only reload automatically when user clicked Update (waitingWorker was triggered)
+      if (waitingWorker) window.location.reload();
+    });
+  }
+
+  // ---- Boot ----
+  applyTheme();
+  $('name-A1').value = config.names.A[0];
+  $('name-A2').value = config.names.A[1];
+  $('name-B1').value = config.names.B[0];
+  $('name-B2').value = config.names.B[1];
+  $('pref-voice').checked = prefs.voice;
+  $('pref-vibrate').checked = prefs.vibrate;
+  $('pref-wakelock').checked = prefs.wakeLock;
+  if (prefs.wakeLock) setWakeLock(true);
+
+  initEvents();
+  renderRosterOptions();
+  renderRuleCategories();
+  renderRules();
+  renderHistory();
+  renderTournament();
+  renderScoreboard();
+  selectClip(0, 'legal', false);
+  durationTicker = setInterval(() => {
+    if (config.startedAt && !currentState.matchOver) {
+      const d = fmtMMSS(Math.round((Date.now() - config.startedAt) / 1000));
+      $('match-timer').textContent = d;
+      $('stat-duration').textContent = d;
+    }
+  }, 1000);
+  registerSW();
+})();

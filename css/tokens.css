@@ -1,0 +1,55 @@
+:root {
+  /* Sunlit Club Theme (default) */
+  --bg: #f4f1ea;
+  --surface: #ffffff;
+  --surface-alt: #f8f6f1;
+  --border: #dde3dd;
+  --border-strong: #c2ccc3;
+  --text: #182722;
+  --text-muted: #53665e;
+  --heading: #123326;
+  --court: #1b6b4d;
+  --court-strong: #135039;
+  --court-soft: #e6f2ec;
+  --court-border: #b8dac9;
+  --amber: #c87516;
+  --amber-strong: #a85f0e;
+  --amber-soft: #fdf2e1;
+  --amber-border: #ebd0a3;
+  --danger: #b93125;
+  --danger-soft: #fdeceb;
+  --gold: #d49617;
+  --badge-2027-bg: #1e40af;
+  --badge-2027-text: #ffffff;
+  --shadow: 0 6px 20px rgba(20, 44, 34, 0.07);
+  --shadow-focus: 0 0 0 3px rgba(27, 107, 77, 0.35);
+  --radius: 16px;
+  --radius-sm: 11px;
+  --touch-min: 48px;
+}
+
+[data-theme="night"] {
+  --bg: #0c1714;
+  --surface: #142420;
+  --surface-alt: #1b302a;
+  --border: #28423a;
+  --border-strong: #3a5d52;
+  --text: #edf4f1;
+  --text-muted: #a2bab2;
+  --heading: #f4faf7;
+  --court: #28a373;
+  --court-strong: #34b885;
+  --court-soft: #17362b;
+  --court-border: #2c6650;
+  --amber: #e6922c;
+  --amber-strong: #f0a447;
+  --amber-soft: #332514;
+  --amber-border: #6b4b22;
+  --danger: #ef6155;
+  --danger-soft: #3b1c19;
+  --gold: #f0b93e;
+  --badge-2027-bg: #3b82f6;
+  --badge-2027-text: #ffffff;
+  --shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+  --shadow-focus: 0 0 0 3px rgba(52, 184, 133, 0.45);
+}
