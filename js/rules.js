@@ -151,3 +151,38 @@ export const RULES_DATA = [
     ],
   },
 ];
+
+const STOP_WORDS = new Set(['the', 'is', 'a', 'an', 'on', 'in', 'to', 'of', 'my', 'it', 'and', 'or', 'if', 'what', 'when', 'can', 'i', 'do', 'does', 'that', 'this', 'are', 'for', 'with']);
+
+/**
+ * Lightweight offline fuzzy scenario matcher over RULES_DATA.
+ * Returns top matching rule objects with a positive relevance score.
+ */
+export function searchRulesByScenario(query, limit = 3) {
+  const tokens = String(query || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9.\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
+  if (tokens.length === 0) return [];
+
+  const scored = RULES_DATA.map((rule) => {
+    const titleTxt = rule.title.toLowerCase();
+    const catTxt = rule.category.toLowerCase();
+    const bodyTxt = rule.items.join(' ').toLowerCase();
+    let score = 0;
+    for (const tok of tokens) {
+      if (titleTxt.includes(tok)) score += 4;
+      if (catTxt.includes(tok)) score += 2;
+      if (bodyTxt.includes(tok)) score += 2;
+      // Prefix stem check (e.g. "touch" matches "touched"/"touching")
+      if (tok.length >= 4 && bodyTxt.includes(tok.slice(0, 4))) score += 1;
+    }
+    return { rule, score };
+  }).filter((item) => item.score > 0);
+
+  return scored
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map((item) => item.rule);
+}

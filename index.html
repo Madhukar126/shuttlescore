@@ -66,8 +66,11 @@
           </div>
           <div class="strip-actions">
             <span id="match-timer" class="timer-display" aria-label="Match duration">00:00</span>
+            <button id="btn-clock-toggle" class="btn btn-sm btn-ghost" type="button" title="Pause or resume match timer">⏸</button>
+            <button id="btn-toss" class="btn btn-sm btn-ghost" type="button" title="Virtual shuttle toss">🎲 Toss</button>
             <button id="btn-voice-score" class="btn btn-sm btn-ghost" type="button" title="Hands-free voice scoring">🎤 Voice</button>
             <button id="btn-theme-toggle" class="btn btn-sm btn-ghost" type="button" title="Toggle sunlit or night court theme">🌙 Night</button>
+            <button id="btn-tv-mode" class="btn btn-sm btn-ghost" type="button" title="Spectator TV display mode">📺 TV</button>
             <button id="btn-umpire-mode" class="btn btn-sm btn-ghost" type="button" title="Full-screen umpire mode">⛶ Umpire</button>
             <button id="btn-open-setup" class="btn btn-sm btn-ghost" type="button">⚙ Setup</button>
             <button id="btn-new-match" class="btn btn-sm btn-primary" type="button">New</button>
@@ -82,6 +85,7 @@
             <span id="interval-countdown" class="timer-display hidden">01:00</span>
             <button id="btn-skip-interval" class="btn btn-sm btn-ghost hidden" type="button">Dismiss</button>
             <button id="btn-rematch" class="btn btn-sm btn-ghost hidden" type="button">↻ Rematch</button>
+            <button id="btn-copy-result-link" class="btn btn-sm btn-ghost hidden" type="button">Copy Link</button>
             <button id="btn-share-result" class="btn btn-sm btn-primary hidden" type="button">Share Image</button>
           </div>
         </div>
@@ -230,6 +234,15 @@
           <input id="rules-search" class="search-input" type="search" placeholder="Search rules (e.g. 2027, 1.15, net, let, double)..." aria-label="Search badminton rules" />
         </div>
 
+        <!-- Fuzzy Scenario Rule Q&A -->
+        <div class="card qa-card">
+          <div class="t-roster-row">
+            <input id="rules-qa-input" class="search-input" style="max-width:none;flex:1" type="search" placeholder="Ask a real situation: e.g. 'partner touched net after smash' or 'stuck in net on serve'..." aria-label="Ask a badminton rule scenario" />
+            <button id="btn-rules-qa" class="btn btn-sm btn-primary" type="button">Find Ruling</button>
+          </div>
+          <div id="rules-qa-results" class="qa-results hidden"></div>
+        </div>
+
         <!-- Interactive 3D Rule Videos & Spot the Fault -->
         <div id="video-theater" class="card theater-card-pro">
           <div class="section-header-inline">
@@ -271,12 +284,14 @@
                   <option value="1" selected>1×</option>
                   <option value="1.5">1.5×</option>
                 </select>
+                <label class="auto-freeze-lbl" title="Auto-pause at the key ruling moment"><input id="vid-autofreeze" type="checkbox" /> Freeze</label>
               </div>
 
               <div id="quiz-box" class="quiz-box hidden">
                 <div class="section-header-inline" style="margin-bottom:0">
                   <strong>Is this play LEGAL, FAULT, or LET?</strong>
                   <div class="t-btn-row" style="align-items:center">
+                    <span id="quiz-streak" class="set-chip">Streak: 0</span>
                     <span id="quiz-score" class="muted-text">Score: 0 / 0</span>
                     <button id="btn-reset-quiz" class="btn btn-sm btn-ghost" type="button">Reset Stats</button>
                   </div>
@@ -294,7 +309,7 @@
             </div>
 
             <aside class="playlist" aria-label="Rule clip playlist">
-              <div class="playlist-header">Clips (8)</div>
+              <div class="playlist-header">Clips (11)</div>
               <div id="video-playlist-items"></div>
             </aside>
           </div>
@@ -357,12 +372,18 @@
           </div>
           <div class="history-toolbar">
             <input id="history-search" class="search-input" type="search" placeholder="Search player or format..." aria-label="Search match history" />
+            <select id="history-mode-filter" class="vid-speed-select" aria-label="Filter history by mode">
+              <option value="all">All Modes</option>
+              <option value="singles">Singles</option>
+              <option value="doubles">Doubles</option>
+            </select>
             <button id="btn-export-csv" class="btn btn-sm btn-ghost" type="button">Export CSV</button>
             <button id="btn-export-history" class="btn btn-sm btn-ghost" type="button">Export JSON</button>
             <label class="btn btn-sm btn-ghost" for="import-history-file">Import JSON</label>
             <input id="import-history-file" class="sr-only" type="file" accept=".json,application/json" />
             <button id="btn-clear-history" class="btn btn-sm btn-danger-outline" type="button">Clear All</button>
           </div>
+          <p id="rivalry-card" class="muted-text" style="margin-bottom:10px"></p>
           <div id="history-list" class="history-list"></div>
         </div>
         <div class="card">
@@ -402,6 +423,7 @@
                 <select id="t-mode">
                   <option value="singles">Singles (round-robin)</option>
                   <option value="doubles">Doubles (rotating partners)</option>
+                  <option value="fixed-doubles">Doubles (fixed teams: A+B)</option>
                 </select>
               </div>
               <div class="field">
@@ -450,6 +472,8 @@
             <strong id="t-next-summary" class="muted-text"></strong>
             <div class="t-btn-row">
               <button id="btn-t-start-ko" class="btn btn-sm btn-primary hidden" type="button">🏆 Knockout Finals</button>
+              <button id="btn-t-share-img" class="btn btn-sm btn-ghost" type="button">Share Table</button>
+              <button id="btn-t-print" class="btn btn-sm btn-ghost" type="button">Print Sheet</button>
               <button id="btn-t-play-next" class="btn btn-sm btn-primary hidden" type="button">▶ Play Next</button>
             </div>
           </div>
@@ -491,6 +515,28 @@
             </div>
           </div>
         </div>
+
+        <!-- Club Session Shuttle Cost Splitter -->
+        <div class="card no-print">
+          <div class="section-header-inline" style="margin-bottom:8px">
+            <h3>Shuttle Cost Splitter</h3>
+            <span id="cost-per-player" class="set-chip">₹0 / player</span>
+          </div>
+          <div class="form-grid" style="grid-template-columns:repeat(3,1fr)">
+            <div class="field">
+              <label for="cost-shuttles">Shuttles Used</label>
+              <input id="cost-shuttles" type="number" min="0" value="4" />
+            </div>
+            <div class="field">
+              <label for="cost-unit">Price per Shuttle</label>
+              <input id="cost-unit" type="number" min="0" step="1" value="150" />
+            </div>
+            <div class="field">
+              <label for="cost-players">Players Splitting</label>
+              <input id="cost-players" type="number" min="1" value="4" />
+            </div>
+          </div>
+        </div>
       </section>
     </main>
   </div>
@@ -505,12 +551,28 @@
       <p id="t-edit-teams" class="muted-text"></p>
       <div class="form-grid">
         <div class="field">
-          <label id="t-edit-label-a" for="t-edit-score-a">Side A Points</label>
+          <label id="t-edit-label-a" for="t-edit-score-a">Game 1 — Side A</label>
           <input id="t-edit-score-a" type="number" min="0" max="50" value="15" />
         </div>
         <div class="field">
-          <label id="t-edit-label-b" for="t-edit-score-b">Side B Points</label>
+          <label id="t-edit-label-b" for="t-edit-score-b">Game 1 — Side B</label>
           <input id="t-edit-score-b" type="number" min="0" max="50" value="10" />
+        </div>
+        <div class="field">
+          <label for="t-edit-g2-a">Game 2 — Side A (opt)</label>
+          <input id="t-edit-g2-a" type="number" min="0" max="50" placeholder="—" />
+        </div>
+        <div class="field">
+          <label for="t-edit-g2-b">Game 2 — Side B (opt)</label>
+          <input id="t-edit-g2-b" type="number" min="0" max="50" placeholder="—" />
+        </div>
+        <div class="field">
+          <label for="t-edit-g3-a">Game 3 — Side A (opt)</label>
+          <input id="t-edit-g3-a" type="number" min="0" max="50" placeholder="—" />
+        </div>
+        <div class="field">
+          <label for="t-edit-g3-b">Game 3 — Side B (opt)</label>
+          <input id="t-edit-g3-b" type="number" min="0" max="50" placeholder="—" />
         </div>
       </div>
       <div class="t-btn-row">
@@ -578,17 +640,69 @@
           <label for="pref-wakelock">Keep screen awake</label>
           <input id="pref-wakelock" type="checkbox" />
         </div>
+        <div class="toggle-row">
+          <label for="pref-clicker">Bluetooth clicker keys (PageUp/Down, Arrows)</label>
+          <input id="pref-clicker" type="checkbox" />
+        </div>
+        <div class="toggle-row">
+          <label for="pref-lang">Language / Voice</label>
+          <select id="pref-lang" class="vid-speed-select">
+            <option value="en">English</option>
+            <option value="hi">हिन्दी (Hindi)</option>
+            <option value="kn">ಕನ್ನಡ (Kannada)</option>
+            <option value="ta">தமிழ் (Tamil)</option>
+            <option value="ms">Melayu</option>
+          </select>
+        </div>
       </div>
 
       <div class="field">
-        <label>Issue Misconduct Card (logs in rally timeline)</label>
+        <label>Misconduct Cards &amp; Match Endings</label>
         <div class="t-btn-row">
           <button class="btn btn-sm btn-ghost card-btn" data-side="A" data-card="yellow" type="button">🟨 A Warn</button>
           <button class="btn btn-sm btn-ghost card-btn" data-side="A" data-card="red" type="button">🟥 A (+1 B)</button>
+          <button class="btn btn-sm btn-ghost card-btn" data-side="A" data-card="black" type="button">⬛ A DQ</button>
           <button class="btn btn-sm btn-ghost card-btn" data-side="B" data-card="yellow" type="button">🟨 B Warn</button>
           <button class="btn btn-sm btn-ghost card-btn" data-side="B" data-card="red" type="button">🟥 B (+1 A)</button>
+          <button class="btn btn-sm btn-ghost card-btn" data-side="B" data-card="black" type="button">⬛ B DQ</button>
+        </div>
+        <div class="t-btn-row" style="margin-top:6px">
+          <button class="btn btn-sm btn-danger-outline retire-btn" data-side="A" data-reason="retired" type="button">A Retired</button>
+          <button class="btn btn-sm btn-danger-outline retire-btn" data-side="B" data-reason="retired" type="button">B Retired</button>
+          <button class="btn btn-sm btn-danger-outline retire-btn" data-side="A" data-reason="walkover" type="button">A Walkover</button>
+          <button class="btn btn-sm btn-danger-outline retire-btn" data-side="B" data-reason="walkover" type="button">B Walkover</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Virtual Toss Modal -->
+  <div id="toss-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="toss-title">
+    <div class="modal-sheet" style="text-align:center">
+      <div class="section-header-inline" style="margin-bottom:0">
+        <h2 id="toss-title">Virtual Shuttle Toss</h2>
+        <button id="btn-close-toss" class="btn btn-sm btn-ghost" type="button">Close</button>
+      </div>
+      <div id="toss-disc" class="toss-disc" aria-hidden="true">?</div>
+      <p id="toss-result-text" class="muted-text">Spin to decide who chooses Serve/Receive or Ends.</p>
+      <div class="t-btn-row" style="justify-content:center">
+        <button id="btn-spin-toss" class="btn btn-primary" type="button">🎲 Spin Toss</button>
+        <button id="btn-toss-serve-a" class="btn btn-ghost hidden" type="button">A Serves First</button>
+        <button id="btn-toss-serve-b" class="btn btn-ghost hidden" type="button">B Serves First</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shared Match Result Viewer Modal (#result=...) -->
+  <div id="shared-result-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sr-title">
+    <div class="modal-sheet">
+      <div class="section-header-inline" style="margin-bottom:0">
+        <h2 id="sr-title">Shared Match Result</h2>
+        <button id="btn-close-sr" class="btn btn-sm btn-ghost" type="button">Close</button>
+      </div>
+      <p id="sr-teams" style="font-size:1.15rem;font-weight:800"></p>
+      <p id="sr-winner" class="muted-text"></p>
+      <div id="sr-games" style="display:flex;gap:6px;flex-wrap:wrap"></div>
     </div>
   </div>
 

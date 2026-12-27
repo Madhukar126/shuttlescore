@@ -1601,6 +1601,105 @@ input {
   color: var(--court);
 }
 
+/* TV / Spectator High-Contrast Display Mode */
+body.tv-mode .topbar,
+body.tv-mode .court-switcher,
+body.tv-mode .quick-strip,
+body.tv-mode .action-bar,
+body.tv-mode .two-col-grid,
+body.tv-mode #tab-rules,
+body.tv-mode #tab-history,
+body.tv-mode #tab-tournament {
+  display: none !important;
+}
+
+body.tv-mode .umpire-exit-bar {
+  display: flex !important;
+  justify-content: flex-end;
+  margin-bottom: 6px;
+}
+
+body.tv-mode .score-number {
+  font-size: clamp(6rem, 20vw, 11rem) !important;
+}
+
+body.tv-mode .score-tap-area {
+  min-height: 58vh;
+}
+
+/* Virtual Toss disc */
+.toss-disc {
+  width: 96px;
+  height: 96px;
+  margin: 6px auto;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--court), var(--gold));
+  color: #fff;
+  font-size: 2.2rem;
+  font-weight: 900;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
+}
+
+.toss-disc.spinning {
+  animation: tossSpin 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes tossSpin {
+  0% { transform: perspective(360px) rotateY(0deg) scale(1); }
+  50% { transform: perspective(360px) rotateY(720deg) scale(1.18); }
+  100% { transform: perspective(360px) rotateY(1440deg) scale(1); }
+}
+
+.auto-freeze-lbl {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.qa-results {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.qa-hit {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--court);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Print-friendly Tournament Sheet */
+@media print {
+  .topbar,
+  .court-switcher,
+  .quick-strip,
+  .action-bar,
+  .no-print,
+  #t-progress-bar-wrap button,
+  .t-btn-row,
+  .t-roster-row,
+  #tab-scorer,
+  #tab-rules,
+  #tab-history {
+    display: none !important;
+  }
+  body { background: #fff !important; color: #000 !important; }
+  .card { box-shadow: none !important; border: 1px solid #999 !important; }
+  #tab-tournament { display: flex !important; }
+}
+
 /* Modal / Setup Sheet */
 .modal-backdrop {
   position: fixed;

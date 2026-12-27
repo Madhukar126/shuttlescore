@@ -368,6 +368,131 @@ export const CLIPS_3D = [
       },
     },
   },
+  {
+    id: 'carry-sling',
+    category: 'Faults',
+    title: 'Carry / Sling vs. Clean Hit',
+    defaultCam: 'umpire',
+    duration: 4.0,
+    freezeAt: 0.45,
+    variants: {
+      legal: {
+        verdict: 'LEGAL',
+        stamp: 'CLEAN REBOUND',
+        explanation: 'A crisp, instantaneous rebound off the strings (or frame + strings in one stroke) is legal.',
+        captions: [
+          [0.0, 'Shuttle drops sharply onto the strings...'],
+          [0.45, 'FREEZE: Instant crisp release off the racket — LEGAL!'],
+        ],
+        path: [
+          { t: 0.0, p: [3.0, 9.2, 1.8] },
+          { t: 0.45, p: [3.0, 4.6, 1.0] },
+          { t: 1.0, p: [3.0, 9.8, 0.02] },
+        ],
+        highlight: [3.0, 4.6, 1.0],
+      },
+      fault: {
+        verdict: 'FAULT',
+        stamp: 'CARRY / SLING FAULT',
+        explanation: 'Catching and holding the shuttle on the racket strings before throwing/slinging it across is a fault.',
+        captions: [
+          [0.0, 'Shuttle lands on the racket face...'],
+          [0.45, 'FREEZE: Held & dragged across the strings — CARRY FAULT!'],
+        ],
+        path: [
+          { t: 0.0, p: [3.0, 9.2, 1.8] },
+          { t: 0.35, p: [3.0, 4.5, 0.95] },
+          { t: 0.56, p: [3.0, 5.1, 1.48] },
+          { t: 1.0, p: [3.0, 8.8, 0.02] },
+        ],
+        highlight: [3.0, 4.85, 1.25],
+      },
+    },
+  },
+  {
+    id: 'reach-over',
+    category: 'Net & Faults',
+    title: 'Reaching Over Net Early',
+    defaultCam: 'net',
+    duration: 4.0,
+    freezeAt: 0.45,
+    variants: {
+      legal: {
+        verdict: 'LEGAL',
+        stamp: 'HIT ON YOUR SIDE',
+        explanation: 'You must wait until the shuttle crosses the vertical plane of the net before striking it.',
+        captions: [
+          [0.0, 'Shuttle clears the top tape into your court...'],
+          [0.45, 'FREEZE: Contact made on YOUR side (y = 6.52 m) — LEGAL!'],
+        ],
+        racketNet: { pos: [3.05, 6.52, 1.62], touch: false },
+        path: [
+          { t: 0.0, p: [3.05, 8.8, 1.1] },
+          { t: 0.45, p: [3.05, 6.52, 1.62] },
+          { t: 1.0, p: [3.05, 9.6, 0.02] },
+        ],
+        highlight: [3.05, 6.52, 1.62],
+      },
+      fault: {
+        verdict: 'FAULT',
+        stamp: 'INVASION — HIT EARLY',
+        explanation: 'Striking the shuttle on the opponent’s side of the net before it crosses is an invasion fault.',
+        captions: [
+          [0.0, 'Shuttle is still on the opponent’s side of the net...'],
+          [0.45, 'FREEZE: Struck at y = 7.05 m BEFORE crossing — FAULT!'],
+        ],
+        racketNet: { pos: [3.05, 7.05, 1.62], touch: true },
+        path: [
+          { t: 0.0, p: [3.05, 8.8, 1.1] },
+          { t: 0.45, p: [3.05, 7.05, 1.62] },
+          { t: 1.0, p: [3.05, 9.6, 0.02] },
+        ],
+        highlight: [3.05, 7.05, 1.62],
+      },
+    },
+  },
+  {
+    id: 'wrong-receiver',
+    category: 'Serving',
+    title: 'Wrong Doubles Receiver',
+    defaultCam: 'overhead',
+    duration: 4.0,
+    freezeAt: 0.72,
+    variants: {
+      legal: {
+        verdict: 'LEGAL',
+        stamp: 'INTENDED RECEIVER',
+        explanation: 'Only the diagonally opposite receiver may return the serve in doubles.',
+        captions: [
+          [0.0, 'Score 0–0: serve heads diagonally to receiver’s Right court.'],
+          [0.72, 'FREEZE: Intended receiver returns the serve — LEGAL!'],
+        ],
+        highlightDiagonal: 'legal',
+        path: [
+          { t: 0.0, p: [4.4, 4.3, 0.96] },
+          { t: 0.72, p: [1.75, 9.6, 0.8] },
+          { t: 1.0, p: [2.8, 5.2, 0.02] },
+        ],
+        highlight: [1.75, 9.6, 0.8],
+      },
+      fault: {
+        verdict: 'FAULT',
+        stamp: 'PARTNER HIT SERVE',
+        explanation: 'If the receiver’s partner touches or returns the serve, the serving side immediately wins the point.',
+        captions: [
+          [0.0, 'Serve travels diagonally into the Right service court...'],
+          [0.72, 'FREEZE: Wrong partner steps in and strikes the serve — FAULT!'],
+        ],
+        highlightDiagonal: 'fault',
+        path: [
+          { t: 0.0, p: [4.4, 4.3, 0.96] },
+          { t: 0.72, p: [3.3, 9.2, 0.9] },
+          { t: 1.0, p: [3.1, 7.6, 0.02] },
+        ],
+        highlight: [3.3, 9.2, 0.9],
+      },
+    },
+  },
 ];
 
 function samplePath(path, p) {

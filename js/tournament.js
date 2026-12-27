@@ -236,9 +236,46 @@ export function generateDoublesSchedule(players, options = {}) {
 }
 
 export function generateSchedule(players, mode = 'singles', options = {}) {
+  if (mode === 'fixed-doubles') {
+    return generateFixedDoublesSchedule(players, options);
+  }
   return mode === 'doubles'
     ? generateDoublesSchedule(players, options)
     : generateSinglesSchedule(players, options);
+}
+
+/**
+ * Generates a Fixed-Team Doubles round-robin schedule.
+ * Input teams can be strings like "Alice + Bob" / "Alice / Bob" or arrays of length 2.
+ * Pairs consecutive players if given an even list of singles names (>=4).
+ */
+export function generateFixedDoublesSchedule(rawTeams, options = {}) {
+  const { shuffle = false, rng = defaultRng } = options;
+  const teams = [];
+  for (let i = 0; i < rawTeams.length; i += 1) {
+    const t = rawTeams[i];
+    if (Array.isArray(t) && t.length >= 2) {
+      teams.push([String(t[0]).trim(), String(t[1]).trim()]);
+    } else if (typeof t === 'string' && /[+/&]/.test(t)) {
+      const parts = t.split(/[+/&]/).map((s) => s.trim()).filter(Boolean);
+      if (parts.length >= 2) teams.push([parts[0], parts[1]]);
+    } else if (i + 1 < rawTeams.length) {
+      teams.push([String(rawTeams[i]).trim(), String(rawTeams[i + 1]).trim()]);
+      i += 1;
+    }
+  }
+  if (teams.length < 2) return [];
+  const labels = teams.map((t) => `${t[0]} + ${t[1]}`);
+  const teamMap = new Map(labels.map((lbl, idx) => [lbl, teams[idx]]));
+  const base = generateSinglesSchedule(labels, { shuffle, rng });
+  return base.map((m, idx) => ({
+    ...m,
+    id: `m-${idx + 1}`,
+    order: idx + 1,
+    teamA: teamMap.get(m.teamA[0]) || m.teamA,
+    teamB: teamMap.get(m.teamB[0]) || m.teamB,
+    resting: m.resting.flatMap((lbl) => teamMap.get(lbl) || [lbl]),
+  }));
 }
 
 /**

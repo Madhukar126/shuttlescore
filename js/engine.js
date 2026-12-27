@@ -332,6 +332,36 @@ export function replayMatch(rawConfig, events = []) {
       ev = { type: 'POINT', side: otherSide(ev.side), fault: true, card: 'red', ts };
     }
 
+    if (ev.type === 'RETIRE' && (ev.side === 'A' || ev.side === 'B')) {
+      const opp = otherSide(ev.side);
+      const reason = ev.reason === 'walkover' ? 'walkover' : 'retired';
+      matchOver = true;
+      winner = opp;
+      currentRallies.push({
+        index: currentRallies.length + 1,
+        type: 'RETIRE',
+        side: ev.side,
+        reason,
+        scoreA: scores.A,
+        scoreB: scores.B,
+        serverBefore: serverSide,
+        serviceOver: false,
+        fault: false,
+        ts,
+      });
+      lastEventInfo = {
+        kind: 'match_win',
+        reason,
+        text: `${ev.side} ${reason === 'walkover' ? 'walkover' : 'retired'} — ${opp} wins`,
+        intervalSeconds: 0,
+        changeEnds: false,
+        serviceOver: false,
+        gameWinner: opp,
+        matchWinner: opp,
+      };
+      continue;
+    }
+
     if (ev.type !== 'POINT' || (ev.side !== 'A' && ev.side !== 'B')) continue;
 
     const scoringSide = ev.side;
@@ -529,7 +559,7 @@ export function replayMatch(rawConfig, events = []) {
       momentum: allPoints.map((p) => p.diff),
     },
     needsGameServeChoice:
-      !matchOver && config.mode === 'doubles' && scores.A === 0 && scores.B === 0 && gameNumber > 1,
+      !matchOver && config.mode === 'doubles' && scores.A === 0 && scores.B === 0,
   };
 }
 

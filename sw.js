@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'shuttlescore-v2.0.0';
+const CACHE_VERSION = 'shuttlescore-v2.1.0';
 const ASSETS = [
   './',
   './index.html',
@@ -12,6 +12,7 @@ const ASSETS = [
   './js/demos3d.js',
   './js/insights.js',
   './js/tournament.js',
+  './js/i18n.js',
   './js/ui.js',
   './icons/icon-192.png',
   './icons/icon-512.png',

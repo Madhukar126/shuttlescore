@@ -70,18 +70,22 @@ export function playChime(type = 'point', enabled = true) {
   }
 }
 
-export function speakAnnouncement(text, enabled = false) {
+export function speakAnnouncement(text, enabled = false, speechLang = 'en-GB') {
   if (!enabled || !text) return;
   if (!('speechSynthesis' in window)) return;
   try {
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = 'en-GB';
+    utter.lang = speechLang;
     utter.rate = 0.98;
     utter.pitch = 1;
-    // Prefer an on-device/local voice when available
+    // Prefer an on-device/local voice matching selected language when available
     const voices = window.speechSynthesis.getVoices();
-    const localVoice = voices.find((v) => v.localService && v.lang.startsWith('en'));
+    const prefix = speechLang.split('-')[0];
+    const localVoice =
+      voices.find((v) => v.localService && v.lang === speechLang) ||
+      voices.find((v) => v.localService && v.lang.startsWith(prefix)) ||
+      voices.find((v) => v.localService && v.lang.startsWith('en'));
     if (localVoice) utter.voice = localVoice;
     window.speechSynthesis.speak(utter);
   } catch {

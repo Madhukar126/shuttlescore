@@ -27,6 +27,9 @@ export function loadPrefs() {
     voice: Boolean(raw.voice),
     vibrate: raw.vibrate !== false,
     wakeLock: Boolean(raw.wakeLock),
+    clicker: Boolean(raw.clicker),
+    autoFreeze: Boolean(raw.autoFreeze),
+    lang: ['en', 'hi', 'kn', 'ta', 'ms'].includes(raw.lang) ? raw.lang : 'en',
   };
 }
 

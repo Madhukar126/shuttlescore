@@ -234,3 +234,18 @@ test('misconduct cards: yellow warns, red awards 1 point to opponent, black disq
   assert.equal(s.matchOver, true);
   assert.equal(s.winner, 'B');
 });
+
+test('retire and walkover end match awarding win to opponent, and doubles Game 1 shows serve picker', () => {
+  let s = replayMatch({ mode: 'doubles' }, []);
+  assert.equal(s.needsGameServeChoice, true);
+
+  s = replayMatch({}, [{ type: 'RETIRE', side: 'B', reason: 'retired' }]);
+  assert.equal(s.matchOver, true);
+  assert.equal(s.winner, 'A');
+  assert.equal(s.lastEventInfo.reason, 'retired');
+
+  s = replayMatch({}, [{ type: 'RETIRE', side: 'A', reason: 'walkover' }]);
+  assert.equal(s.matchOver, true);
+  assert.equal(s.winner, 'B');
+  assert.equal(s.lastEventInfo.reason, 'walkover');
+});

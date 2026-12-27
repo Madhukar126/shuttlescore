@@ -4,6 +4,7 @@ import {
   parseAndValidateNames,
   generateSinglesSchedule,
   generateDoublesSchedule,
+  generateFixedDoublesSchedule,
   computeStandings,
   generateKnockoutBracket,
   advanceKnockoutBracket,
@@ -192,4 +193,11 @@ test('knockout bracket: doubles pairs #1+#4 vs #2+#3 for balanced Grand Final', 
   ko.matches[0].status = 'completed';
   ko.matches[0].result = { winner: 'A', games: [{ A: 15, B: 11, winner: 'A' }] };
   assert.equal(getKnockoutChampion(ko), 'A + D');
+});
+
+test('fixed-team doubles pairs teams and schedules round-robin matches', () => {
+  const sched = generateFixedDoublesSchedule(['A + B', 'C + D', 'E + F']);
+  assert.equal(sched.length, 3);
+  assert.equal(sched.every((m) => m.teamA.length === 2 && m.teamB.length === 2), true);
+  assert.equal(sched.some((m) => m.teamA[0] === 'A' && m.teamA[1] === 'B' || m.teamB[0] === 'A' && m.teamB[1] === 'B'), true);
 });
