@@ -1259,20 +1259,227 @@ body.umpire-mode .umpire-exit-bar {
 }
 
 @media (max-width: 920px) {
-  .scoreboard-grid,
   .theater-layout,
   .two-col-grid {
     grid-template-columns: 1fr;
   }
-  .scoreboard-grid.swapped #card-A,
-  .scoreboard-grid.swapped .center-panel,
-  .scoreboard-grid.swapped #card-B {
-    order: initial;
-  }
-  .action-bar { grid-template-columns: repeat(3, 1fr); }
   .insights-stats { grid-template-columns: repeat(2, 1fr); }
   .form-grid { grid-template-columns: 1fr; }
-  .strip-actions { margin-left: 0; }
+}
+
+/* ==================== PHONE-FIRST ONE-SCREEN SCOREBOARD ==================== */
+@media (max-width: 760px) {
+  .app-shell {
+    padding: 8px 8px 36px;
+  }
+
+  .card {
+    padding: 10px;
+    border-radius: 13px;
+  }
+
+  .tab-panel {
+    gap: 8px;
+  }
+
+  /* Compact header so scoreboard sits right at the top */
+  .topbar {
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+
+  .brand-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+  }
+
+  .brand h1 {
+    font-size: 1.05rem;
+  }
+
+  .subtitle {
+    display: none;
+  }
+
+  .main-nav {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    padding: 3px;
+    gap: 2px;
+  }
+
+  .nav-btn {
+    min-height: 34px;
+    font-size: 0.76rem;
+    padding: 0 4px;
+    justify-content: center;
+    white-space: nowrap;
+  }
+
+  .badge-pill {
+    font-size: 0.65rem;
+    padding: 0 5px;
+  }
+
+  /* Compact 2-row quick strip instead of 4 tall rows */
+  .quick-strip {
+    padding: 7px 8px;
+    gap: 6px;
+    justify-content: space-between;
+  }
+
+  .pill-switch {
+    padding: 2px;
+  }
+
+  .seg-btn {
+    min-height: 30px;
+    font-size: 0.72rem;
+    padding: 0 8px;
+  }
+
+  .strip-actions {
+    width: 100%;
+    margin-left: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    flex-wrap: nowrap;
+  }
+
+  .strip-actions .btn-sm {
+    min-height: 32px;
+    padding: 0 7px;
+    font-size: 0.72rem;
+    white-space: nowrap;
+    flex: 1;
+  }
+
+  .timer-display {
+    font-size: 0.78rem;
+    padding: 0 2px;
+    flex: 0 0 auto;
+  }
+
+  /* SIDE-BY-SIDE score pads — ZERO scrolling to score either player! */
+  .scoreboard-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .scoreboard-grid.swapped #card-A { order: 2; }
+  .scoreboard-grid.swapped #card-B { order: 1; }
+  .scoreboard-grid .center-panel,
+  .scoreboard-grid.swapped .center-panel {
+    order: 3;
+    grid-column: 1 / -1;
+  }
+
+  .player-card {
+    padding: 9px;
+    gap: 6px;
+  }
+
+  .card-top {
+    gap: 4px;
+    align-items: flex-start;
+  }
+
+  .team-label {
+    font-size: 0.84rem;
+    line-height: 1.15;
+    max-width: 112px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .serve-badge,
+  .point-badge {
+    font-size: 0.6rem;
+    padding: 2px 6px;
+  }
+
+  .games-label {
+    font-size: 0.58rem;
+  }
+
+  .games-value {
+    font-size: 1.15rem;
+  }
+
+  .score-tap-area {
+    min-height: 175px;
+    border-radius: 12px;
+  }
+
+  .score-number {
+    font-size: clamp(3.4rem, 15vw, 4.6rem);
+  }
+
+  .tap-hint {
+    font-size: 0.68rem;
+  }
+
+  .court-side-info {
+    font-size: 0.7rem;
+  }
+
+  .btn-sub-point {
+    min-width: 38px;
+    min-height: 34px;
+    font-size: 0.82rem;
+  }
+
+  /* Compact horizontal center status bar below both pads */
+  .center-panel {
+    padding: 9px 10px;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 8px 12px;
+    align-items: center;
+    text-align: left;
+  }
+
+  .center-panel > div:last-child {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .game-indicator strong {
+    font-size: 1.35rem;
+  }
+
+  .mini-court {
+    height: 54px;
+    margin: 2px 0;
+  }
+
+  .mini-box {
+    font-size: 0.62rem;
+  }
+
+  .serve-instruction {
+    font-size: 0.72rem;
+  }
+
+  /* Compact 1-thumb action bar */
+  .action-bar {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    padding: 8px;
+  }
+
+  .dock-btn {
+    min-height: 40px;
+    font-size: 0.78rem;
+    padding: 0 4px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
