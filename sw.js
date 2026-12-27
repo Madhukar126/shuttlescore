@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'shuttlescore-v1.8.0';
+const CACHE_VERSION = 'shuttlescore-v1.9.0';
 const ASSETS = [
   './',
   './index.html',

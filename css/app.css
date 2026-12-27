@@ -1277,6 +1277,251 @@ input {
   color: var(--amber-strong);
 }
 
+/* ==================== PRO BROADCAST SCOREBOARD ANIMATIONS ==================== */
+.fx-confetti-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 200;
+}
+
+.broadcast-toast {
+  position: fixed;
+  top: 18%;
+  left: 50%;
+  z-index: 180;
+  pointer-events: none;
+  padding: 10px 26px;
+  border-radius: 8px;
+  font-size: clamp(1rem, 3.8vw, 1.45rem);
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #fff;
+  background: linear-gradient(135deg, #1b6b4d, #0f4631);
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.35);
+  transform: translate(-50%, -50%) skewX(-10deg);
+  animation: broadcastRibbon 1.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.broadcast-toast.tone-amber {
+  background: linear-gradient(135deg, #d97706, #9a4f06);
+}
+
+.broadcast-toast.tone-danger {
+  background: linear-gradient(135deg, #dc2626, #8f1d1d);
+}
+
+.broadcast-toast.tone-gold {
+  background: linear-gradient(135deg, #eab308, #b45309);
+  color: #161002;
+}
+
+@keyframes broadcastRibbon {
+  0% {
+    opacity: 0;
+    transform: translate(-120%, -50%) skewX(-14deg) scale(0.86);
+  }
+  16% {
+    opacity: 1;
+    transform: translate(-50%, -50%) skewX(-10deg) scale(1.04);
+  }
+  26% {
+    transform: translate(-50%, -50%) skewX(-10deg) scale(1);
+  }
+  78% {
+    opacity: 1;
+    transform: translate(-50%, -50%) skewX(-10deg) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(20%, -50%) skewX(-6deg) scale(0.92);
+  }
+}
+
+.scoreboard-stage {
+  position: relative;
+}
+
+.shuttle-arc-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 150;
+  overflow: hidden;
+}
+
+.flying-shuttle {
+  position: fixed;
+  width: 30px;
+  height: 30px;
+  margin-left: -15px;
+  margin-top: -15px;
+  filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.32));
+  will-change: transform, opacity;
+}
+
+/* Tactile tap ripple & floating +1 burst */
+.tap-ripple {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  transform: translate(-50%, -50%) scale(0);
+  animation: tapRipple 0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  z-index: 2;
+}
+
+.side-a .tap-ripple {
+  background: radial-gradient(circle, rgba(27, 107, 77, 0.42) 0%, rgba(27, 107, 77, 0) 70%);
+}
+
+.side-b .tap-ripple {
+  background: radial-gradient(circle, rgba(200, 117, 22, 0.42) 0%, rgba(200, 117, 22, 0) 70%);
+}
+
+@keyframes tapRipple {
+  0% { transform: translate(-50%, -50%) scale(0); opacity: 0.95; }
+  100% { transform: translate(-50%, -50%) scale(2.8); opacity: 0; }
+}
+
+.plus-one-burst {
+  position: absolute;
+  pointer-events: none;
+  font-size: 1.55rem;
+  font-weight: 900;
+  z-index: 4;
+  text-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
+  animation: floatPlusOne 0.68s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.side-a .plus-one-burst { color: var(--court); }
+.side-b .plus-one-burst { color: var(--amber); }
+
+@keyframes floatPlusOne {
+  0% { opacity: 0; transform: translate(-50%, -20%) scale(0.5); }
+  22% { opacity: 1; transform: translate(-50%, -95%) scale(1.25); }
+  100% { opacity: 0; transform: translate(-50%, -195%) scale(0.95); }
+}
+
+/* Pro 3D spring flip on score digit */
+.score-number.flip {
+  animation: scoreFlipPro 0.42s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transform-origin: center center;
+}
+
+@keyframes scoreFlipPro {
+  0% { transform: perspective(420px) rotateX(-55deg) scale(0.84); opacity: 0.7; }
+  52% { transform: perspective(420px) rotateX(14deg) scale(1.14); opacity: 1; }
+  78% { transform: perspective(420px) rotateX(-4deg) scale(0.98); }
+  100% { transform: perspective(420px) rotateX(0) scale(1); }
+}
+
+/* Subtle diagonal sheen across court tap pads */
+.score-tap-area::after {
+  content: "";
+  position: absolute;
+  inset: -40%;
+  background: linear-gradient(120deg, transparent 36%, rgba(255, 255, 255, 0.16) 50%, transparent 64%);
+  transform: translateX(-65%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.player-card.is-serving .score-tap-area::after {
+  animation: courtSheen 3.8s ease-in-out infinite;
+}
+
+@keyframes courtSheen {
+  0%, 55% { transform: translateX(-75%); }
+  100% { transform: translateX(75%); }
+}
+
+/* Breathing serve border glow & hovering shuttle badge */
+.player-card.side-a.is-serving {
+  animation: serveGlowA 2.4s ease-in-out infinite;
+}
+
+.player-card.side-b.is-serving {
+  animation: serveGlowB 2.4s ease-in-out infinite;
+}
+
+@keyframes serveGlowA {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(27, 107, 77, 0.18), var(--shadow); }
+  50% { box-shadow: 0 0 0 5px rgba(27, 107, 77, 0.28), 0 8px 24px rgba(27, 107, 77, 0.2); }
+}
+
+@keyframes serveGlowB {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(200, 117, 22, 0.18), var(--shadow); }
+  50% { box-shadow: 0 0 0 5px rgba(200, 117, 22, 0.28), 0 8px 24px rgba(200, 117, 22, 0.2); }
+}
+
+.serve-badge {
+  animation: shuttleHover 1.6s ease-in-out infinite;
+}
+
+@keyframes shuttleHover {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2.5px); }
+}
+
+.point-badge {
+  animation: pointBadgePulse 1.05s ease-in-out infinite;
+}
+
+@keyframes pointBadgePulse {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(185, 49, 37, 0.45); }
+  50% { transform: scale(1.06); box-shadow: 0 0 0 6px rgba(185, 49, 37, 0); }
+}
+
+/* Instant point / fault / let edge flash */
+.player-card.flash-point-a { animation: cardFlashA 0.45s ease !important; }
+.player-card.flash-point-b { animation: cardFlashB 0.45s ease !important; }
+.player-card.flash-fault { animation: cardFlashFault 0.45s ease !important; }
+.player-card.flash-let { animation: cardFlashLet 0.5s ease !important; }
+
+@keyframes cardFlashA {
+  0% { transform: scale(1); }
+  30% { transform: scale(1.022); box-shadow: 0 0 0 7px rgba(27, 107, 77, 0.36); }
+  100% { transform: scale(1); }
+}
+
+@keyframes cardFlashB {
+  0% { transform: scale(1); }
+  30% { transform: scale(1.022); box-shadow: 0 0 0 7px rgba(200, 117, 22, 0.38); }
+  100% { transform: scale(1); }
+}
+
+@keyframes cardFlashFault {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-5px); box-shadow: 0 0 0 5px rgba(220, 38, 38, 0.4); }
+  45% { transform: translateX(5px); }
+  70% { transform: translateX(-3px); }
+}
+
+@keyframes cardFlashLet {
+  0% { box-shadow: 0 0 0 0 rgba(234, 179, 8, 0.5); }
+  45% { box-shadow: 0 0 0 8px rgba(234, 179, 8, 0.15); }
+  100% { box-shadow: 0 0 0 0 rgba(234, 179, 8, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .score-number.flip,
+  .player-card.is-serving,
+  .player-card.is-serving .score-tap-area::after,
+  .serve-badge,
+  .point-badge,
+  .broadcast-toast,
+  .tap-ripple,
+  .plus-one-burst,
+  .flying-shuttle,
+  .btn-voice-active {
+    animation: none !important;
+  }
+}
+
 /* Modal / Setup Sheet */
 .modal-backdrop {
   position: fixed;

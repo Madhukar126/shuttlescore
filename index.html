@@ -13,6 +13,8 @@
   <link rel="stylesheet" href="./css/app.css" />
 </head>
 <body>
+  <canvas id="celebration-canvas" class="fx-confetti-canvas" aria-hidden="true"></canvas>
+  <div id="broadcast-toast" class="broadcast-toast hidden" aria-hidden="true"></div>
   <div class="app-shell">
     <!-- Service Worker Update Banner (never reloads automatically during a match) -->
     <div id="update-banner" class="update-banner hidden" role="status">
@@ -91,7 +93,9 @@
           </div>
         </div>
 
-        <div id="scoreboard-grid" class="scoreboard-grid">
+        <div class="scoreboard-stage">
+          <div id="shuttle-arc-layer" class="shuttle-arc-layer" aria-hidden="true"></div>
+          <div id="scoreboard-grid" class="scoreboard-grid">
           <!-- Side A -->
           <article id="card-A" class="player-card side-a" data-side="A">
             <div class="card-top">
@@ -173,6 +177,7 @@
               <button class="btn-sub-point" data-sub="B" type="button" aria-label="Remove Side B last point in this game">−1</button>
             </div>
           </article>
+        </div>
         </div>
 
         <!-- Action Bar -->

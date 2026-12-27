@@ -116,6 +116,8 @@ import {
   }
 
   function commitEvent(ev, opts = {}) {
+    const prevServer = currentState.serverSide;
+    const wasDeuce = currentState.isDeuce;
     if (!config.startedAt) config.startedAt = Date.now();
     events.push({ ...ev, ts: Date.now() });
     redoStack = [];
@@ -128,20 +130,40 @@ import {
       vibrate([40, 30, 60], prefs.vibrate);
       saveCompletedMatch();
       stopIntervalCountdown();
+      showBroadcastToast(`${getDisplayTeamName(config, currentState.winner)} WINS!`, currentState.winner === 'B' ? 'tone-amber' : '');
+      launchConfettiBurst(115, currentState.winner);
     } else if (info?.kind === 'game_win') {
       playChime('win', prefs.sound);
       vibrate([40, 40, 40], prefs.vibrate);
       startIntervalCountdown(info.intervalSeconds);
+      showBroadcastToast(`GAME ${currentState.gameNumber - 1} · ${info.gameWinner}`, info.gameWinner === 'B' ? 'tone-amber' : '');
+      launchConfettiBurst(48, info.gameWinner);
     } else if (info?.kind === 'interval') {
       playChime('win', prefs.sound);
       vibrate([50, 40], prefs.vibrate);
       startIntervalCountdown(info.intervalSeconds);
+      showBroadcastToast(info.changeEnds ? 'INTERVAL · CHANGE ENDS' : 'INTERVAL · 60s', 'tone-gold');
     } else if (info?.kind === 'let') {
       playChime('let', prefs.sound);
       vibrate(25, prefs.vibrate);
+      flashCard('A', 'flash-let');
+      flashCard('B', 'flash-let');
+      showBroadcastToast('LET · REPLAY', 'tone-gold');
     } else if (ev.type === 'POINT') {
       playChime(ev.fault ? 'fault' : 'point', prefs.sound);
       vibrate(18, prefs.vibrate);
+      if (ev.fault) {
+        flashCard(prevServer, 'flash-fault');
+        showBroadcastToast('SERVICE FAULT', 'tone-danger');
+      } else if (currentState.matchPoint.A || currentState.matchPoint.B) {
+        showBroadcastToast('MATCH POINT', 'tone-danger');
+      } else if (currentState.gamePoint.A || currentState.gamePoint.B) {
+        showBroadcastToast('GAME POINT', 'tone-amber');
+      } else if (currentState.isDeuce && !wasDeuce) {
+        showBroadcastToast('DEUCE!', 'tone-gold');
+      } else if (info?.serviceOver) {
+        showBroadcastToast('SERVICE OVER', currentState.serverSide === 'B' ? 'tone-amber' : '');
+      }
     }
 
     if (ev.type === 'POINT' || ev.type === 'LET') {
@@ -149,14 +171,21 @@ import {
     }
 
     renderScoreboard();
-    if (opts.flipSide) animateScoreFlip(opts.flipSide);
+    if (opts.flipSide) {
+      animateScoreFlip(opts.flipSide);
+      if (!ev.fault) flashCard(opts.flipSide, opts.flipSide === 'A' ? 'flash-point-a' : 'flash-point-b');
+    }
+    if (ev.type === 'POINT' && prevServer !== currentState.serverSide && !currentState.matchOver) {
+      flyShuttleArc(prevServer, currentState.serverSide);
+    }
   }
 
-  function scorePoint(side, fault = false) {
+  function scorePoint(side, fault = false, pointerEvent = null) {
     if (currentState.matchOver) return;
     const now = Date.now();
     if (!fault && now - lastTapAt[side] < 400) return; // 400 ms accidental double-tap guard
     lastTapAt[side] = now;
+    if (!fault) spawnTapFX(side, pointerEvent);
     commitEvent({ type: 'POINT', side, fault }, { flipSide: side });
   }
 
@@ -245,12 +274,160 @@ import {
     renderHistory();
   }
 
+  function isReducedMotion() {
+    return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  }
+
   function animateScoreFlip(side) {
     const el = $(`score-${side}`);
     if (!el) return;
     el.classList.remove('flip');
     void el.offsetWidth;
     el.classList.add('flip');
+  }
+
+  function flashCard(side, cls) {
+    if (isReducedMotion()) return;
+    const card = $(`card-${side}`);
+    if (!card) return;
+    card.classList.remove('flash-point-a', 'flash-point-b', 'flash-fault', 'flash-let');
+    void card.offsetWidth;
+    card.classList.add(cls);
+    setTimeout(() => card.classList.remove(cls), 520);
+  }
+
+  function spawnTapFX(side, pointerEvent) {
+    if (isReducedMotion()) return;
+    const pad = $(`score-btn-${side}`);
+    if (!pad) return;
+    const rect = pad.getBoundingClientRect();
+    const x = pointerEvent && pointerEvent.clientX ? pointerEvent.clientX - rect.left : rect.width * 0.5;
+    const y = pointerEvent && pointerEvent.clientY ? pointerEvent.clientY - rect.top : rect.height * 0.5;
+    const size = Math.max(rect.width, rect.height) * 0.85;
+
+    const ripple = document.createElement('span');
+    ripple.className = 'tap-ripple';
+    ripple.style.width = `${size}px`;
+    ripple.style.height = `${size}px`;
+    ripple.style.left = `${x}px`;
+    ripple.style.top = `${y}px`;
+    pad.appendChild(ripple);
+    ripple.addEventListener('animationend', () => ripple.remove(), { once: true });
+
+    const burst = document.createElement('span');
+    burst.className = 'plus-one-burst';
+    burst.textContent = '+1';
+    burst.style.left = `${x}px`;
+    burst.style.top = `${y}px`;
+    pad.appendChild(burst);
+    burst.addEventListener('animationend', () => burst.remove(), { once: true });
+  }
+
+  let toastTimer = null;
+  function showBroadcastToast(text, toneClass = '') {
+    if (isReducedMotion() || !text) return;
+    const el = $('broadcast-toast');
+    if (!el) return;
+    if (toastTimer) clearTimeout(toastTimer);
+    el.className = `broadcast-toast ${toneClass}`.trim();
+    el.textContent = text;
+    void el.offsetWidth;
+    el.classList.remove('hidden');
+    toastTimer = setTimeout(() => {
+      el.classList.add('hidden');
+    }, 1260);
+  }
+
+  function flyShuttleArc(fromSide, toSide) {
+    if (isReducedMotion()) return;
+    const layer = $('shuttle-arc-layer');
+    const aEl = $(`card-${fromSide}`);
+    const bEl = $(`card-${toSide}`);
+    if (!layer || !aEl || !bEl) return;
+    const rA = aEl.getBoundingClientRect();
+    const rB = bEl.getBoundingClientRect();
+    const x0 = rA.left + rA.width * 0.5;
+    const y0 = rA.top + 28;
+    const x1 = rB.left + rB.width * 0.5;
+    const y1 = rB.top + 28;
+    const peakY = Math.min(y0, y1) - 72;
+
+    const sprite = document.createElement('div');
+    sprite.className = 'flying-shuttle';
+    sprite.innerHTML = `<svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><polygon points="15,16 3,7 3,25" fill="#fff" stroke="#1e293b" stroke-width="1.4"/><circle cx="19" cy="16" r="5.5" fill="#e5c690" stroke="#7c5320" stroke-width="1.4"/></svg>`;
+    layer.appendChild(sprite);
+
+    const start = performance.now();
+    const duration = 430;
+    const dirAngle = x1 >= x0 ? 0 : 180;
+    function step(now) {
+      const t = Math.min(1, (now - start) / duration);
+      const inv = 1 - t;
+      const cx = (x0 + x1) * 0.5;
+      const x = inv * inv * x0 + 2 * inv * t * cx + t * t * x1;
+      const y = inv * inv * y0 + 2 * inv * t * peakY + t * t * y1;
+      const rot = dirAngle + (x1 >= x0 ? -24 + t * 52 : 24 - t * 52);
+      const scale = 0.9 + Math.sin(t * Math.PI) * 0.42;
+      sprite.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) rotate(${rot.toFixed(1)}deg) scale(${scale.toFixed(2)})`;
+      sprite.style.opacity = t > 0.82 ? String((1 - t) / 0.18) : '1';
+      if (t < 1) requestAnimationFrame(step);
+      else sprite.remove();
+    }
+    requestAnimationFrame(step);
+  }
+
+  let confettiRaf = null;
+  function launchConfettiBurst(count = 90, winnerSide = 'A') {
+    if (isReducedMotion()) return;
+    const canvas = $('celebration-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = window.innerWidth * dpr;
+    canvas.height = window.innerHeight * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const palette =
+      winnerSide === 'B'
+        ? ['#f59e0b', '#fbbf24', '#fef08a', '#ffffff', '#1b6b4d']
+        : ['#1b6b4d', '#34d399', '#facc15', '#ffffff', '#0f766e'];
+    const particles = Array.from({ length: count }, () => ({
+      x: window.innerWidth * (0.25 + Math.random() * 0.5),
+      y: window.innerHeight * 0.28,
+      vx: (Math.random() - 0.5) * 11,
+      vy: -6 - Math.random() * 9,
+      w: 6 + Math.random() * 7,
+      h: 4 + Math.random() * 5,
+      rot: Math.random() * Math.PI * 2,
+      vr: (Math.random() - 0.5) * 0.28,
+      color: palette[Math.floor(Math.random() * palette.length)],
+    }));
+
+    if (confettiRaf) cancelAnimationFrame(confettiRaf);
+    const start = performance.now();
+    const maxMs = 2600;
+    function frame(now) {
+      const elapsed = now - start;
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      const fade = elapsed > maxMs - 600 ? Math.max(0, (maxMs - elapsed) / 600) : 1;
+      for (const p of particles) {
+        p.vy += 0.28; // gravity
+        p.vx *= 0.99;
+        p.x += p.vx;
+        p.y += p.vy;
+        p.rot += p.vr;
+        ctx.save();
+        ctx.globalAlpha = fade;
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+        ctx.restore();
+      }
+      if (elapsed < maxMs) confettiRaf = requestAnimationFrame(frame);
+      else ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    }
+    confettiRaf = requestAnimationFrame(frame);
   }
 
   // ---- Interval Countdown ----
@@ -1183,8 +1360,8 @@ import {
     });
 
     // Scoring pads & actions
-    $('score-btn-A').addEventListener('click', () => scorePoint('A'));
-    $('score-btn-B').addEventListener('click', () => scorePoint('B'));
+    $('score-btn-A').addEventListener('click', (e) => scorePoint('A', false, e));
+    $('score-btn-B').addEventListener('click', (e) => scorePoint('B', false, e));
     document.querySelectorAll('.btn-sub-point').forEach((b) => {
       b.addEventListener('click', () => removeLastPoint(b.dataset.sub));
     });
