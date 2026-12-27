@@ -366,9 +366,11 @@ import {
         ? `🏆 ${getDisplayTeamName(config, s.winner)} wins ${s.gamesWon.A}–${s.gamesWon.B}`
         : info.text;
       $('btn-share-result').classList.toggle('hidden', !s.matchOver);
+      $('btn-rematch').classList.toggle('hidden', !s.matchOver);
     } else {
       banner.classList.add('hidden');
       $('btn-share-result').classList.add('hidden');
+      $('btn-rematch').classList.add('hidden');
     }
 
     // Doubles per-game server/receiver prompt
@@ -444,22 +446,30 @@ import {
     $('stat-duration').textContent = durText;
     $('match-timer').textContent = durText;
 
-    // Momentum SVG chart
+    // Two-tone filled Momentum SVG chart
     const svg = $('momentum-svg');
     const data = ins.momentum;
     if (data.length === 0) {
       svg.innerHTML = `<line x1="0" y1="36" x2="360" y2="36" stroke="currentColor" stroke-opacity="0.2" stroke-dasharray="4 4"/>`;
-      return;
+    } else {
+      const maxAbs = Math.max(4, ...data.map((v) => Math.abs(v)));
+      const pts = data.map((v, i) => {
+        const x = data.length === 1 ? 180 : (i / (data.length - 1)) * 350 + 5;
+        const y = 36 - (v / maxAbs) * 28;
+        return [x, y];
+      });
+      const lineStr = pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+      const firstX = pts[0][0].toFixed(1);
+      const lastX = pts[pts.length - 1][0].toFixed(1);
+      const areaPath = `M ${firstX},36 L ${pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' L ')} L ${lastX},36 Z`;
+      const lastVal = data[data.length - 1];
+      const accentCol = lastVal >= 0 ? 'var(--court)' : 'var(--amber)';
+      svg.innerHTML = `
+        <line x1="0" y1="36" x2="360" y2="36" stroke="currentColor" stroke-opacity="0.25" stroke-dasharray="4 4"/>
+        <path d="${areaPath}" fill="${accentCol}" fill-opacity="0.18"/>
+        <polyline fill="none" stroke="${accentCol}" stroke-width="2.5" stroke-linejoin="round" points="${lineStr}"/>
+        <circle cx="${lastX}" cy="${pts[pts.length - 1][1].toFixed(1)}" r="3.5" fill="${accentCol}"/>`;
     }
-    const maxAbs = Math.max(4, ...data.map((v) => Math.abs(v)));
-    const pts = data.map((v, i) => {
-      const x = data.length === 1 ? 180 : (i / (data.length - 1)) * 350 + 5;
-      const y = 36 - (v / maxAbs) * 28;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    });
-    svg.innerHTML = `
-      <line x1="0" y1="36" x2="360" y2="36" stroke="currentColor" stroke-opacity="0.25" stroke-dasharray="4 4"/>
-      <polyline fill="none" stroke="var(--court)" stroke-width="2.5" stroke-linejoin="round" points="${pts.join(' ')}"/>`;
 
     // Live Coach Insights
     const tipsEl = $('coach-tips');
@@ -821,11 +831,13 @@ import {
       activeView.classList.add('hidden');
       resetBtn.classList.add('hidden');
       winnerBanner.classList.add('hidden');
+      $('t-progress-bar-wrap').classList.add('hidden');
       return;
     }
 
     activeView.classList.remove('hidden');
     resetBtn.classList.remove('hidden');
+    $('t-progress-bar-wrap').classList.remove('hidden');
     $('t-names-input').value = tournament.players.join('\n');
     $('t-mode').value = tournament.mode;
     $('t-format').value = tournament.format;
@@ -838,6 +850,17 @@ import {
 
     const standings = computeStandings(tournament.players, tournament.mode, tournament.matches);
     const nextPending = tournament.matches.find((m) => m.status === 'pending') || null;
+    const pctDone = totalCount ? Math.round((doneCount / totalCount) * 100) : 0;
+    $('t-progress-fill').style.width = `${pctDone}%`;
+    const playNextBtn = $('btn-t-play-next');
+    if (nextPending) {
+      $('t-next-summary').textContent = `${pctDone}% complete · Next: ${formatTeam(nextPending.teamA)} vs ${formatTeam(nextPending.teamB)}`;
+      playNextBtn.classList.remove('hidden');
+      playNextBtn.onclick = () => openTournamentMatch(nextPending);
+    } else {
+      $('t-next-summary').textContent = `100% complete — all ${totalCount} matches finished`;
+      playNextBtn.classList.add('hidden');
+    }
 
     // Winner banner
     if (doneCount === totalCount && totalCount > 0 && standings.length > 0) {
@@ -1038,6 +1061,21 @@ import {
     $('btn-new-match').addEventListener('click', () => newMatch(false));
     $('btn-skip-interval').addEventListener('click', stopIntervalCountdown);
     $('btn-share-result').addEventListener('click', shareResultImage);
+    $('btn-rematch').addEventListener('click', () => {
+      config = normalizeConfig({
+        ...config,
+        firstServer: config.firstServer === 'A' ? 'B' : 'A',
+        startedAt: null,
+      });
+      events = [];
+      redoStack = [];
+      historySavedId = null;
+      activeTournamentMatchId = null;
+      stopIntervalCountdown();
+      currentState = replayMatch(config, events);
+      persistLive();
+      renderScoreboard();
+    });
 
     $('btn-confirm-game-serve').addEventListener('click', () => {
       commitEvent({

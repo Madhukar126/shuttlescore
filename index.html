@@ -76,6 +76,7 @@
           <div class="strip-actions">
             <span id="interval-countdown" class="timer-display hidden">01:00</span>
             <button id="btn-skip-interval" class="btn btn-sm btn-ghost hidden" type="button">Dismiss</button>
+            <button id="btn-rematch" class="btn btn-sm btn-ghost hidden" type="button">↻ Rematch</button>
             <button id="btn-share-result" class="btn btn-sm btn-primary hidden" type="button">Share Image</button>
           </div>
         </div>
@@ -397,6 +398,16 @@
         </div>
 
         <div id="t-winner-banner" class="status-banner win hidden" role="status" aria-live="polite"></div>
+
+        <div id="t-progress-bar-wrap" class="t-progress-wrap card hidden">
+          <div class="row-between" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <strong id="t-next-summary" class="muted-text"></strong>
+            <button id="btn-t-play-next" class="btn btn-sm btn-primary hidden" type="button">▶ Play Next</button>
+          </div>
+          <div class="t-progress-track">
+            <div id="t-progress-fill" class="t-progress-fill" style="width:0%"></div>
+          </div>
+        </div>
 
         <div id="t-active-view" class="two-col-grid hidden">
           <div class="card">
